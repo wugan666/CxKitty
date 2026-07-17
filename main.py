@@ -1,5 +1,7 @@
 #!/bin/python3
+import argparse
 import json
+import os
 import sys
 import time
 from os import PathLike
@@ -7,14 +9,52 @@ from os import PathLike
 # Windows 中文系统默认代码页为 GBK, rich 输出边框/方块字符 (如 ░) 时会触发
 # UnicodeEncodeError, 这里在导入 rich 前将控制台切换到 UTF-8 并启用 VT 处理
 if sys.platform == "win32":
-    import os
-
     os.system("")  # 启用 ANSI VT 处理, 使 rich 走现代终端渲染而非 legacy win32 渲染
     for _stream in (sys.stdout, sys.stderr):
         try:
             _stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
+
+
+def parse_args() -> argparse.Namespace:
+    """解析命令行参数, 支持非交互 / 批量运行"""
+    parser = argparse.ArgumentParser(
+        prog="CxKitty",
+        description="超星学习通答题姬 — 支持命令行参数进行非交互 / 批量运行",
+    )
+    parser.add_argument(
+        "-a", "--account", type=int, metavar="序号",
+        help="按序号选择会话账号 (与交互界面序号一致), 省略则交互选择",
+    )
+    parser.add_argument(
+        "-c", "--course", metavar="选择语句",
+        help='课程选择语句, 同交互输入, 支持逗号分隔多课程/范围/id/考试, '
+             '如 "0,2,5"  "0-3"  "#249872755"  "EXAM(0)|1"',
+    )
+    parser.add_argument(
+        "--config", metavar="路径",
+        help="指定配置文件路径 (默认 config.yml), 亦可用环境变量 CXKITTY_CONFIG",
+    )
+    parser.add_argument(
+        "-y", "--yes", action="store_true",
+        help="自动交卷, 跳过交卷前的交互确认 (等价于 exam.confirm_submit=false)",
+    )
+    parser.add_argument(
+        "--list-accounts", action="store_true",
+        help="列出所有会话账号及序号后退出",
+    )
+    parser.add_argument(
+        "--list-courses", action="store_true",
+        help="登录后列出所有课程及序号后退出 (建议配合 --account 使用)",
+    )
+    return parser.parse_args()
+
+
+# 必须在 import config 之前完成参数解析并注入配置路径
+args = parse_args()
+if args.config:
+    os.environ["CXKITTY_CONFIG"] = args.config
 
 from rich.align import Align
 from rich.console import Console
@@ -340,26 +380,53 @@ def fuck_exam_worker(exam: ExamDto, export=False):
 
 
 if __name__ == "__main__":
+    # --yes: 全局关闭交卷确认, 便于无人值守批量运行
+    if args.yes:
+        config.EXAM["confirm_submit"] = False
+
     dialog.logo(console)
     acc_sessions = sessions_load()
-    # 存在至少一个会话存档
-    if acc_sessions:
-        # 多用户, 允许进行选择
-        if config.MULTI_SESS:
-            dialog.select_session(console, acc_sessions, api)
-        # 单用户, 默认加载第一个会话档
-        else:
-            ck = ck2dict(acc_sessions[0].ck)
-            api.session.ck_load(ck)
-            if not api.accinfo():
-                console.print("[red]会话失效, 尝试重新登录")
-                if not dialog.relogin(console, acc_sessions[0], api):
-                    console.print("[red]重登失败，账号或密码错误")
-                    sys.exit()
-    # 会话存档为空
-    else:
+
+    # --list-accounts: 列出账号后退出
+    if args.list_accounts:
+        dialog.print_sessions(console, acc_sessions)
+        sys.exit()
+
+    # ---------- 账号选择 ----------
+    if not acc_sessions:
+        # 无会话存档
+        if args.account is not None:
+            console.print("[red]会话存档为空, 无法使用 --account, 请先交互登录一次")
+            sys.exit(1)
         console.print("[yellow]会话存档为空, 请登录账号")
         dialog.login(console, api)
+    elif args.account is not None:
+        # 非交互: 按序号加载指定账号
+        if not 0 <= args.account < len(acc_sessions):
+            console.print(
+                f"[red]账号序号 {args.account} 超出范围 "
+                f"(共 {len(acc_sessions)} 个, 有效 0~{len(acc_sessions) - 1})"
+            )
+            sys.exit(1)
+        sess = acc_sessions[args.account]
+        api.session.ck_load(ck2dict(sess.ck))
+        if not api.accinfo():
+            console.print("[yellow]会话失效, 尝试使用存档密码重新登录")
+            if not dialog.relogin(console, sess, api):
+                console.print("[red]自动重登失败 (无存档密码或密码错误), 请改用交互模式手动登录")
+                sys.exit(1)
+    elif config.MULTI_SESS:
+        # 交互: 多会话选择
+        dialog.select_session(console, acc_sessions, api)
+    else:
+        # 单会话, 默认加载第一个会话档
+        api.session.ck_load(ck2dict(acc_sessions[0].ck))
+        if not api.accinfo():
+            console.print("[red]会话失效, 尝试重新登录")
+            if not dialog.relogin(console, acc_sessions[0], api):
+                console.print("[red]重登失败，账号或密码错误")
+                sys.exit()
+
     logger.info("\n-----*任务开始执行*-----")
     logger.info(f"Ver. {__version__}")
     dialog.accinfo(console, api)
@@ -370,15 +437,31 @@ if __name__ == "__main__":
                 api.save_face(face_url, config.FACE_PATH)
         # 拉取该账号下所学的课程
         classes = api.fetch_classes()
-        # 课程选择交互
-        command = dialog.select_class(console, classes)
+
+        # --list-courses: 列出课程后退出
+        if args.list_courses:
+            dialog.print_classes(console, classes)
+            sys.exit()
+
+        # 课程选择: 命令行参数优先, 否则进入交互
+        if args.course is not None:
+            command = args.course
+            console.print(f"[green]命令行课程选择语句:[/] {command}")
+        else:
+            command = dialog.select_class(console, classes)
         # 注册验证码 人脸 回调
         api.session.reg_captcha_after(on_captcha_after)
         api.session.reg_captcha_before(on_captcha_before)
         api.session.reg_face_after(on_face_detection_after)
         api.session.reg_face_before(on_face_detection_before)
-        # 执行课程任务
-        for task_obj in ClassSelector(command, classes):
+        # 解析课程选择语句
+        selector = ClassSelector(command, classes)
+        if len(selector) == 0:
+            console.print(f"[red]选择语句未匹配到任何课程: {command}")
+            logger.error(f"选择语句未匹配到任何课程: {command}")
+            sys.exit(1)
+        # 执行课程任务 (支持一次串行完成多门课程)
+        for task_obj in selector:
             # 章节容器 执行章节任务
             if isinstance(task_obj, ChapterContainer):
                 fuck_task_worker(task_obj)
@@ -389,6 +472,13 @@ if __name__ == "__main__":
 
             # 考试列表 进入二级选择交互
             elif isinstance(task_obj, list):
+                # 非交互模式无法二次选择, 需在选择语句中指定具体考试序号
+                if args.course is not None:
+                    console.print(
+                        "[yellow]非交互模式下考试需指定具体序号 (如 EXAM(0)|<课程>), 已跳过该课程考试"
+                    )
+                    logger.warning("非交互模式跳过需二次选择的考试列表")
+                    continue
                 exam, export = dialog.select_exam(console, task_obj, api)
                 fuck_exam_worker(exam, export)
 

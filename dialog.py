@@ -126,8 +126,8 @@ def relogin(tui_ctx: Console, session: SessionModule, api: ChaoXingAPI):
     else:
         tui_ctx.print("[red]找不到密码, 无法重登")
 
-def select_session(tui_ctx: Console, sessions: list[SessionModule], api: ChaoXingAPI):
-    "交互-选择会话"
+def _sessions_table(sessions: list[SessionModule]) -> Table:
+    "构建会话列表表格"
     tb = Table("序号", "手机号", "puid", "姓名", title="请选择欲读档的会话")
     for index, session in enumerate(sessions):
         tb.add_row(
@@ -136,7 +136,20 @@ def select_session(tui_ctx: Console, sessions: list[SessionModule], api: ChaoXin
             str(session.puid),
             mask_name(session.name) if config.MASKACC else session.name,
         )
-    tui_ctx.print(tb)
+    return tb
+
+
+def print_sessions(tui_ctx: Console, sessions: list[SessionModule]) -> None:
+    "非交互-仅打印会话列表 (用于 --list-accounts)"
+    if not sessions:
+        tui_ctx.print("[yellow]会话存档为空")
+        return
+    tui_ctx.print(_sessions_table(sessions))
+
+
+def select_session(tui_ctx: Console, sessions: list[SessionModule], api: ChaoXingAPI):
+    "交互-选择会话"
+    tui_ctx.print(_sessions_table(sessions))
     while True:
         inp = Prompt.ask("输入会话序号选择 ([yellow]序号后加r重登[/]), 留空登录新账号, 退出输入 [yellow]q[/]", console=tui_ctx)
         tui_ctx.print('')
@@ -163,8 +176,8 @@ def select_session(tui_ctx: Console, sessions: list[SessionModule], api: ChaoXin
                         continue
                 return
 
-def select_class(tui_ctx: Console, classes: ClassContainer) -> str:
-    "交互-选择课程"
+def _classes_table(classes: ClassContainer) -> Table:
+    "构建课程列表表格"
     tb = Table("序号", "课程名", "老师名", "课程id", "课程状态", title="所学的课程", border_style="blue")
     for index, cla in enumerate(classes.classes):
         tb.add_row(
@@ -174,6 +187,17 @@ def select_class(tui_ctx: Console, classes: ClassContainer) -> str:
             str(cla.course_id),
             Styled(cla.state.name, style="red" if cla.state == ClassStatus.已结课 else "green")
         )
+    return tb
+
+
+def print_classes(tui_ctx: Console, classes: ClassContainer) -> None:
+    "非交互-仅打印课程列表 (用于 --list-courses)"
+    tui_ctx.print(_classes_table(classes))
+
+
+def select_class(tui_ctx: Console, classes: ClassContainer) -> str:
+    "交互-选择课程"
+    tb = _classes_table(classes)
     while True:
         tui_ctx.print(tb)
         command = Prompt.ask("请输入欲完成的课程 ([yellow]序号/名称/id[/]), 序号前加[yellow]\"EXAM|\"[/]进入考试模式, 输入 [yellow]q[/] 退出", console=tui_ctx)

@@ -88,6 +88,38 @@ poetry install
 poetry run python3 main.py
 ```
 
+#### 命令行参数 (非交互 / 批量运行)
+
+除交互模式外, 主程序支持命令行参数, 可跳过交互直接指定账号与课程, 适合无人值守 / 批量刷课 / 定时任务:
+
+```bash
+# 用序号 0 的账号, 一次性串行完成第 2、5、8 门课程 (逗号分隔)
+poetry run python main.py --account 0 --course "2,5,8"
+
+# 课程选择语句同交互输入, 支持范围/课程id/考试模式
+poetry run python main.py -a 0 -c "0-3"            # 完成 0~3 号课程
+poetry run python main.py -a 0 -c "#249872755"     # 按课程 id 选择
+poetry run python main.py -a 0 -c "EXAM(0)|1" -y   # 进入 1 号课程的 0 号考试, 自动交卷
+
+# 查看账号 / 课程序号, 便于填写上面的参数
+poetry run python main.py --list-accounts
+poetry run python main.py -a 0 --list-courses
+
+# 多开时为各实例指定独立配置 (亦可用环境变量 CXKITTY_CONFIG)
+poetry run python main.py --config config.a.yml -a 0 -c "1,2"
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `-a`, `--account` | 按序号选择会话账号 (与交互界面序号一致), 省略则交互选择 |
+| `-c`, `--course` | 课程选择语句, 同交互输入, 支持逗号多课程 / 范围 / id / 考试, 省略则交互选择 |
+| `--config` | 指定配置文件路径 (默认 `config.yml`), 亦可用环境变量 `CXKITTY_CONFIG` |
+| `-y`, `--yes` | 自动交卷, 跳过交卷前的交互确认 |
+| `--list-accounts` | 列出所有会话账号及序号后退出 |
+| `--list-courses` | 登录后列出所有课程及序号后退出 (建议配合 `--account`) |
+
+> 注: 非交互模式下若课程含多场考试需二次选择, 请在选择语句中直接指定, 如 `EXAM(0)|<课程>`; 否则该课程考试会被跳过。
+
 ### 🐋使用  Docker  构建项目
 
 从 DockerHub 拉取最新镜像

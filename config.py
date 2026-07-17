@@ -1,14 +1,19 @@
+import os
 import warnings
 from pathlib import Path
 
 import yaml
 
+# 配置文件路径, 可通过环境变量 CXKITTY_CONFIG 或命令行 --config 指定
+# 便于多开时各实例使用不同配置
+CONFIG_FILE = os.environ.get("CXKITTY_CONFIG", "config.yml")
+
 try:
-    with open("config.yml", "r", encoding="utf8") as fp:
+    with open(CONFIG_FILE, "r", encoding="utf8") as fp:
         conf: dict = yaml.load(fp, yaml.FullLoader)
 except FileNotFoundError:
     conf = {}
-    warnings.warn("Config file not found", RuntimeWarning)
+    warnings.warn(f"Config file not found: {CONFIG_FILE}", RuntimeWarning)
 
 # 路径配置
 SESSIONS_PATH = Path(conf.get("session_path", "session"))
