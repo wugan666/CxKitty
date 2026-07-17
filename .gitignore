@@ -135,3 +135,8 @@ session/*.json
 questions.*
 export/*
 faces/*
+
+# 本地个人文件 (账号/课程索引、IDE 配置、启动脚本)
+temp_input_*.txt
+.idea/
+advanced_run.bat

@@ -119,6 +119,10 @@ class SessionWraper(Session):
         """
         self.logger = Logger("Session")
         super().__init__(**kwargs)
+        # 忽略系统/环境代理设置, 避免 Windows 下 Clash 类客户端将系统代理设为
+        # 无 scheme 的 "127.0.0.1:7890" 时, requests 误用 https:// 连接代理导致
+        # SSLEOFError/ProxyError; TUN(虚拟网卡)模式下直连即可被自动路由
+        self.trust_env = False
         # 默认使用 APP 的 UA, 因为一些接口为 APP 独占
         self.headers.update(
             {

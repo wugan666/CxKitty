@@ -25,20 +25,20 @@ video:
   # 使能
   enable: true
   # 完成等待时间
-  wait: 15
+  wait: 10
   # 倍速
-  speed: 1.0
+  speed: 2.0
   # 视频播放汇报率 (没事别改)
   report_rate: 58
 
 # 作业 (章节测验)
 work:
   # 使能
-  enable: true
+  enable: false
   # 是否进行试题导出 可以将 `enable`设置为 false, 从而进行 dry run
   export: false
   # 完成等待时间
-  wait: 15
+  wait: 10
   # 未匹配选项是否随机选择
   fallback_fuzzer: false
   # 作答失败后是否保存
@@ -49,7 +49,7 @@ document:
   # 使能
   enable: true
   # 完成等待时间
-  wait: 15
+  wait: 10
 
 # 考试
 exam:

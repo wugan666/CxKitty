@@ -4,6 +4,18 @@ import sys
 import time
 from os import PathLike
 
+# Windows 中文系统默认代码页为 GBK, rich 输出边框/方块字符 (如 ░) 时会触发
+# UnicodeEncodeError, 这里在导入 rich 前将控制台切换到 UTF-8 并启用 VT 处理
+if sys.platform == "win32":
+    import os
+
+    os.system("")  # 启用 ANSI VT 处理, 使 rich 走现代终端渲染而非 legacy win32 渲染
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+
 from rich.align import Align
 from rich.console import Console
 from rich.layout import Layout

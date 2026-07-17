@@ -9,10 +9,6 @@ repository = "https://github.com/SocialSisterYi/CxKitty"
 package-mode = false
 
 
-[[tool.poetry.source]]
-name = "tsinghua"
-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
-priority = "default"
 
 
 [tool.poetry.dependencies]
