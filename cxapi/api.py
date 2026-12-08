@@ -294,8 +294,7 @@ class ChaoXingAPI:
         resp = self.session.get(face_url)
         resp.raise_for_status()
         path = Path(path)
-        if not path.is_dir():
-            path.mkdir(parents=True)
+        path.mkdir(parents=True, exist_ok=True)
         file_path = path / f"{self.acc.puid}.jpg"
         temp_path: Path | None = None
         try:

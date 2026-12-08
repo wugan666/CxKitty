@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import random
 import re
 import tempfile
+import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -121,6 +123,55 @@ def sessions_load() -> list[SessionModule]:
     return sessions
 
 
+def find_session(puid: int | str) -> tuple[int, SessionModule] | None:
+    """按 puid 查找会话存档 (返回序号与会话)。序号会随新账号加入而变化，puid 不会。"""
+    for index, session in enumerate(sessions_load()):
+        if str(session.puid) == str(puid):
+            return index, session
+    return None
+
+
+@contextlib.contextmanager
+def account_lock(key: str | int, timeout: float = 120.0):
+    """跨进程账号锁：同一账号的多个课程进程不会同时重登、互相覆盖会话存档。"""
+    config.SESSIONS_PATH.mkdir(parents=True, exist_ok=True)
+    lock_path = config.SESSIONS_PATH / f".{key}.lock"
+    handle = open(lock_path, "a+b")
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"等待账号锁超时: {key}")
+                time.sleep(0.2)
+        yield
+    finally:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        handle.close()
+
+
 def mask_name(name: str) -> str:
     """打码姓名
     Args:
@@ -128,6 +179,8 @@ def mask_name(name: str) -> str:
     Returns:
         str: 打码后的姓名
     """
+    if not name:
+        return ""
     return name[0] + ("*" * (len(name) - 2) + name[-1] if len(name) > 2 else "*")
 
 
@@ -138,6 +191,9 @@ def mask_phone(phone: str) -> str:
     Returns:
         str: 打码后的手机号
     """
+    phone = str(phone)
+    if len(phone) < 8:
+        return phone[:2] + "****"
     return phone[:3] + "****" + phone[-4:]
 
 
@@ -149,8 +205,10 @@ def get_face_path_by_puid(puid: int) -> Path | None:
         Path: 选定的人脸图片路径, 不存在时为 None
     """
     matched_image = []
+    pattern = re.compile(rf"{puid}(?:_\d+)?")
     for f in config.FACE_PATH.glob(f"{puid}*.jpg"):
-        if re.match(r"\d+(_\d+)?", f.stem):
+        # 必须完整匹配 puid 或 puid_序号，避免 12345 误选 123456.jpg
+        if pattern.fullmatch(f.stem):
             matched_image.append(f)
     if matched_image:
         return random.choice(matched_image)
@@ -158,6 +216,8 @@ def get_face_path_by_puid(puid: int) -> Path | None:
 
 
 __all__ = [
+    "find_session",
+    "account_lock",
     "save_session",
     "SessionModule",
     "ck2dict",

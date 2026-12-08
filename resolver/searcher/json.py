@@ -13,7 +13,9 @@ def filter_suffix(text: str) -> str:
 
 
 class JsonFileSearcher(SearcherBase):
-    """JSON 数据库搜索器。"""
+    """JSON 数据库搜索器（只读，线程安全）。"""
+
+    max_concurrency = 8
 
     def __init__(self, file_path: Path | str) -> None:
         try:
@@ -34,9 +36,21 @@ class JsonFileSearcher(SearcherBase):
             source, answer = matched
             return SearcherResp(0, "ok", self, source, answer)
 
+        # 模糊匹配取最高相似度，先用廉价的长度与 quick_ratio 预筛
+        best: tuple[float, str, object] | None = None
+        length = len(normalized)
+        matcher = difflib.SequenceMatcher(b=normalized, autojunk=False)
         for candidate, (source, answer) in self.db.items():
-            if difflib.SequenceMatcher(a=candidate, b=normalized).ratio() >= 0.9:
-                return SearcherResp(0, "ok", self, source, answer)
+            if length and abs(len(candidate) - length) > length * 0.2 + 2:
+                continue
+            matcher.set_seq1(candidate)
+            if matcher.real_quick_ratio() < 0.9 or matcher.quick_ratio() < 0.9:
+                continue
+            ratio = matcher.ratio()
+            if ratio >= 0.9 and (best is None or ratio > best[0]):
+                best = (ratio, source, answer)
+        if best is not None:
+            return SearcherResp(0, "ok", self, best[1], best[2])
         return SearcherResp(-404, "题目未匹配", self, question.value, None)
 
 

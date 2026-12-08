@@ -55,8 +55,9 @@ class PointVideoDto(TaskPointBase):
                 self.job_id = jobid
                 self.otherInfo = point["otherInfo"]
                 self.rt = float(point["property"].get("rt", 0.9))
+                # playTime / headOffset 单位为毫秒，用于断点续播
                 raw_start_time = point.get("playTime", point.get("headOffset", 0)) or 0
-                self.start_time = max(0, int(float(raw_start_time)))
+                self.start_time = max(0, int(float(raw_start_time) / 1000))
                 self.logger.info("解析Attachment成功")
                 return point.get("isPassed") in (False, None)  # 判断是否已完成
             # 非任务点视频不需要完成
@@ -136,6 +137,8 @@ class PointVideoDto(TaskPointBase):
         resp.raise_for_status()
         json_content = resp.json()
         self.logger.debug(f"上报 resp: {json_content}")
+        if not isinstance(json_content, dict):
+            raise APIError("播放上报响应格式错误")
         if error := json_content.get("error"):
             self.logger.error(f"播放上报失败 {playing_time}/{self.duration}")
             raise APIError(error)

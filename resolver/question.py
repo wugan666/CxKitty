@@ -3,7 +3,9 @@ import os
 import random
 import re
 import secrets
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import lru_cache
 from typing import Callable, List, Optional
 
@@ -61,7 +63,112 @@ SEARCHERS = {
 }
 
 
-@lru_cache(maxsize=128)
+# 预搜索线程池（进程级共享）；每个搜索器仍受自身 max_concurrency 限流
+PREFETCH_WORKERS = 6
+_prefetch_pool: ThreadPoolExecutor | None = None
+_prefetch_lock = threading.Lock()
+
+
+def _prefetch_executor() -> ThreadPoolExecutor:
+    global _prefetch_pool
+    with _prefetch_lock:
+        if _prefetch_pool is None:
+            _prefetch_pool = ThreadPoolExecutor(PREFETCH_WORKERS, thread_name_prefix="prefetch")
+        return _prefetch_pool
+
+
+def _same_question(future: Future, question: QuestionModel) -> bool:
+    """题单被重新拉取后题目可能变化，只在题干一致时复用预搜索结果。"""
+    try:
+        return future.result()[0] == question.value
+    except Exception:
+        return False
+
+
+_PUNCT_RE = re.compile(r"[\s\u3000,，.。;；:：、!！?？'\"“”‘’()（）【】\[\]<>《》]+")
+_JUDGE_FALSE_RE = re.compile(r"(不正确|不对|不是|错|否|false|wrong|×|✗|✘)", re.IGNORECASE)
+_JUDGE_TRUE_RE = re.compile(r"(正确|对|是|true|right|√|✓|✔)", re.IGNORECASE)
+
+
+def _normalize(text: str) -> str:
+    return _PUNCT_RE.sub("", str(text)).lower()
+
+
+def _option_items(options) -> list[tuple[str, str]]:
+    if isinstance(options, dict):
+        return [(str(k), str(v)) for k, v in options.items()]
+    return []
+
+
+def _match_single(options, answer: str) -> str | None:
+    """单选题：支持直接给出选项字母、"A. 内容" 形式与内容模糊匹配（取最高相似度）。"""
+    items = _option_items(options)
+    if not items:
+        return None
+    stripped = answer.strip()
+    keys = {k.upper(): k for k, _ in items}
+    if stripped.upper() in keys:
+        return keys[stripped.upper()]
+    if prefix := re.match(r"^\s*([A-Za-z])\s*[.、．:：)）]\s*(.*)$", stripped, re.S):
+        letter, rest = prefix.group(1).upper(), prefix.group(2)
+        if letter in keys and (not rest or _normalize(rest) == _normalize(options[keys[letter]])):
+            return keys[letter]
+    target = _normalize(stripped)
+    best_key, best_ratio = None, 0.0
+    for key, value in items:
+        ratio = difflib.SequenceMatcher(a=_normalize(value), b=target).ratio()
+        if ratio > best_ratio:
+            best_key, best_ratio = key, ratio
+    return best_key if best_ratio >= 0.95 else None
+
+
+def _match_judgement(answer: str) -> bool | None:
+    text = answer.strip()
+    if not text:
+        return None
+    # 先判否定，避免“不正确”“不对”命中“正确”“对”
+    if _JUDGE_FALSE_RE.search(text):
+        return False
+    if _JUDGE_TRUE_RE.search(text):
+        return True
+    return None
+
+
+def _match_multiple(options, answer: str) -> str | None:
+    items = _option_items(options)
+    if not items:
+        return None
+    stripped = answer.strip()
+    keys = {k.upper(): k for k, _ in items}
+    # 纯字母答案，如 "ABD" / "A,B,D"
+    letters = re.sub(r"[\s,，、;；#]", "", stripped).upper()
+    if letters and len(letters) <= len(keys) and all(char in keys for char in letters):
+        return "".join(sorted({keys[char] for char in letters}))
+    parts = [part for part in re.split(r"[#;；\n]|(?:\|\|)", stripped) if part.strip()]
+    normalized_options = [(key, _normalize(value)) for key, value in items]
+    selected = set()
+    for part in parts:
+        target = _normalize(part)
+        for key, value in normalized_options:
+            if value and value == target:
+                selected.add(key)
+    # 多选题选项必须排序，否则提交错误
+    return "".join(sorted(selected)) if selected else None
+
+
+def _match_blanks(options, answer: str) -> list[str] | None:
+    blanks = [part.strip() for part in answer.split("#") if part.strip()]
+    if not blanks:
+        return None
+    expected = len(options) if isinstance(options, (list, dict)) and options else 0
+    if expected and len(blanks) != expected:
+        if expected == 1:
+            return [answer.strip()]
+        return None
+    return blanks
+
+
+@lru_cache(maxsize=1)
 def load_searcher() -> MultiSearcherWrapper:
     """加载搜索器实例 缓存最终加载结果
     Returns:
@@ -243,6 +350,17 @@ class QuestionResolver:
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         yield self.tui_ctx
 
+    def _prefetch_searches(self) -> dict[int, Future]:
+        """对已缓存的题目并发调用搜索器。考试逐题拉取，不预取。"""
+        questions = list(getattr(self.exam_dto, "questions", None) or [])
+        if len(questions) < 2:
+            return {}
+        executor = _prefetch_executor()
+        return {
+            index: executor.submit(lambda q=question: (q.value, self.searcher.invoke(q)))
+            for index, question in enumerate(questions)
+        }
+
     def fill(self, question: QuestionModel, search_results: list[SearcherResp]) -> bool:
         "查询并填充对应选项"
         self.logger.debug(f"开始填充题目 {question}")
@@ -256,39 +374,24 @@ class QuestionResolver:
                 search_answer = str(result.answer).strip()
             match question.type:
                 case QuestionType.单选题:
-                    for k, v in question.options.items():
-                        if difflib.SequenceMatcher(a=v, b=search_answer).ratio() >= 0.95:
-                            question.answer = k
-                            self.logger.debug(f"单选题命中 {k}={v}")
-                            return True
-                case QuestionType.判断题:
-                    if re.search(r"(错|否|错误|false|×)", search_answer):
-                        question.answer = False
-                        self.logger.debug("判断题命中 false")
+                    if key := _match_single(question.options, search_answer):
+                        question.answer = key
+                        self.logger.debug(f"单选题命中 {key}={question.options[key]}")
                         return True
-                    elif re.search(r"(对|是|正确|true|√)", search_answer):
-                        question.answer = True
-                        self.logger.debug("判断题命中 true")
+                case QuestionType.判断题:
+                    judgement = _match_judgement(search_answer)
+                    if judgement is not None:
+                        question.answer = judgement
+                        self.logger.debug(f"判断题命中 {judgement}")
                         return True
                 case QuestionType.多选题:
-                    option_lst = []
-                    if len(part_answer_lst := search_answer.split("#")) <= 1:
-                        part_answer_lst = search_answer.split(";")
-                    for part_answer in part_answer_lst:
-                        for k, v in question.options.items():
-                            if v == part_answer:
-                                option_lst.append(k)
-                                self.logger.debug(f"多选题命中 {k}={v}")
-                    # 多选题选项必须排序，否则提交错误
-                    option_lst.sort()
-                    if len(option_lst):
-                        question.answer = "".join(option_lst)
+                    if keys := _match_multiple(question.options, search_answer):
+                        question.answer = keys
                         self.logger.debug(f"多选题最终选项 {question.answer}")
                         return True
                 case QuestionType.填空题:
-                    blanks_answer = search_answer.split("#")
-                    if blanks_answer:
-                        question.answer = blanks_answer
+                    if blanks := _match_blanks(question.options, search_answer):
+                        question.answer = blanks
                         self.logger.debug(f"填空题内容 {question.answer}")
                         return True
                 case _:
@@ -386,11 +489,18 @@ class QuestionResolver:
             tb.title = "  ".join(title)
 
         refresh_title()
+        # 题目已预先缓存（章节测验）时，并发预搜索全部题目，答题循环直接取结果
+        prefetched = self._prefetch_searches()
         # 迭代答题接口, 遍历所有题目
         for index, question in self.exam_dto:
             processed_questions = index + 1
+            question_started = time.monotonic()
             # 调用搜索器
-            results = self.searcher.invoke(question)
+            future = prefetched.get(index)
+            if future is not None and _same_question(future, question):
+                results = future.result()[1]
+            else:
+                results = self.searcher.invoke(question)
 
             # 显示搜索器返回
             msg_console.update(
@@ -405,7 +515,10 @@ class QuestionResolver:
             submit_error = None
             # 未匹配答案时不提交，避免用空答案覆盖已有作答。
             if status:
-                time.sleep(self.persubmit_delay)
+                # 提交间隔从拿到题目时开始计算，搜题耗时计入间隔
+                remaining = self.persubmit_delay - (time.monotonic() - question_started)
+                if remaining > 0:
+                    time.sleep(remaining)
                 try:
                     result = self.exam_dto.submit(index=index, question=question)
                 except Exception as error:
@@ -460,7 +573,6 @@ class QuestionResolver:
                 f"已处理第 {processed_questions} 题",
                 counter_increment=1,
             )
-            time.sleep(1.0)
 
         # 答题完毕处理
         self.finish_flag = True
@@ -549,7 +661,6 @@ class QuestionResolver:
             self.logger.warning(f"试题未完成 [{self.exam_dto}]")
             self.logging_mistake()
             self.save_mistake()
-            time.sleep(5.0)
 
             # 临时保存未完成的试卷
             if self.enable_fallback_save is True:
@@ -581,7 +692,6 @@ class QuestionResolver:
             known_total or processed_questions,
             f"答题任务结束，未完成 {self.incompleted_cnt} 题",
         )
-        time.sleep(5.0)
         return False
 
 

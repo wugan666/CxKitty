@@ -43,7 +43,7 @@ class PointDocumentDto(TaskPointBase):
                 self.jobid = point["jobid"]
                 self.jtoken = point["jtoken"]
                 self.logger.info("解析Attachment成功")
-                return True
+                return point.get("isPassed") is not True
             self.logger.info("不存在任务已忽略")
             return False  # 非任务点文档不需要完成
         except (KeyError, TypeError) as error:

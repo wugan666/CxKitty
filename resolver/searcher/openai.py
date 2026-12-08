@@ -11,6 +11,8 @@ class OpenAISearcher(SearcherBase):
 
     def __init__(self, **config) -> None:
         self.config = config
+        # OpenAI 客户端线程安全，可同时发出多道题的请求
+        self.max_concurrency = max(1, int(config.pop("concurrency", 4)))
         client_options = {
             "api_key": config["api_key"],
             "timeout": config.get("timeout", 30.0),

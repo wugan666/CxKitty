@@ -1,5 +1,6 @@
 import re
 import socket
+import threading
 import time
 from enum import Enum, auto
 from os import PathLike
@@ -160,6 +161,10 @@ class SessionWrapper(Session):
                 "X-Requested-With": "com.chaoxing.mobile",
             }
         )
+        # 课程内多个任务并行共用一个会话：风控（验证码/人脸）同一时间只处理一次，
+        # 等待者发现已被其他线程处理后直接重试原请求。
+        self._risk_lock = threading.Lock()
+        self._risk_generation = 0
         self.__captcha_max_retry = captcha_max_retry
         self.__request_max_retry = request_max_retry
         self.__retry_delay = retry_delay
@@ -283,16 +288,24 @@ class SessionWrapper(Session):
         kwargs.setdefault("timeout", DEFAULT_REQUEST_TIMEOUT)
 
         for special_attempt in range(SPECIAL_PAGE_MAX_RETRY + 1):
+            generation = self._risk_generation
             resp = self.__send_with_retry(*args, **kwargs)
             special_type = get_special_type(resp)
             if special_type is SpecialPageType.NORMAL:
                 return resp
             if special_attempt >= SPECIAL_PAGE_MAX_RETRY:
                 raise HandleCaptchaError("风控页面重复出现，已达到处理次数上限")
-            if special_type is SpecialPageType.CAPTCHA:
-                self.__handle_anti_spider()
-            elif special_type is SpecialPageType.FACE:
-                self.__handle_face_detection(resp)
+            with self._risk_lock:
+                if generation != self._risk_generation:
+                    # 等锁期间其他任务已处理过风控，直接重试原请求
+                    continue
+                try:
+                    if special_type is SpecialPageType.CAPTCHA:
+                        self.__handle_anti_spider()
+                    elif special_type is SpecialPageType.FACE:
+                        self.__handle_face_detection(resp)
+                finally:
+                    self._risk_generation += 1
 
         raise RuntimeError("风控页面处理循环异常退出")
 

@@ -1,1948 +1,1348 @@
 "use strict";
 
+/* ====================================================================== 状态 */
+
 const state = {
-  config: null,
   accounts: [],
-  courses: [],
-  coursesByAccount: {},
-  selections: {},
-  jobs: [],
-  jobsSummary: {},
-  limits: {},
-  selectedJobId: null,
-  selectedJobExplicit: false,
-  jobDetails: {},
-  jobLogs: {},
-  jobsPolling: false,
-  jobsRefreshPending: false,
-  detailRequestSequence: 0,
-  detailInFlight: new Set(),
-  jobView: {
-    scope: "all",
-    account: "all",
-    status: "all",
-    query: "",
-    terminalLimit: 12,
-  },
-  progress: null,
-  externalProgress: null,
-  videoSpeed: 1,
-  launchFeedback: "",
-  logSignature: "",
-  pollers: [],
-  auth: {
-    open: false,
-    mode: "add",
-    method: "password",
-    targetAccount: null,
-    trigger: null,
-    generation: 0,
-    flowId: null,
-    qrState: "idle",
-    expiresAt: null,
-    poller: null,
-    countdown: null,
-    submitting: false,
-  },
+  accountPuid: localStorage.getItem("cxk.account") || "",
+  courses: new Map(), // puid -> 课程列表
+  basket: new Map(), // `${puid}|${selector}` -> {puid, accountName, selector, name, kind}
+  payload: { jobs: [], cli_runs: [], summary: {}, limits: {}, counters: {} },
+  scope: "active",
+  drawerJobId: null,
+  log: { jobId: null, after: 0, lines: [], timer: null, loading: false },
+  config: null,
+  configDirty: false,
+  events: null,
+  pollTimer: null,
+  login: { mode: "add", method: "password", puid: null, flowId: null, timer: null, generation: 0 },
 };
+
+const STATE_LABEL = {
+  queued: "排队中",
+  starting: "启动中",
+  running: "运行中",
+  stopping: "停止中",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+  interrupted: "已中断",
+};
+const ACTIVE = new Set(["queued", "starting", "running", "stopping"]);
+const KIND_LABEL = { video: "视频", document: "文档", work: "测验", question: "答题" };
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-const elements = {
-  serviceDot: $("#service-dot"),
-  serviceStatus: $("#service-status"),
-  jobDot: $("#job-dot"),
-  jobStatus: $("#job-status"),
-  jobBadge: $("#job-summary-badge"),
-  jobMeta: $("#job-summary-meta"),
-  accountSelect: $("#account-select"),
-  accountHint: $("#account-hint"),
-  accountSessionBadge: $("#account-session-badge"),
-  openLogin: $("#open-login"),
-  reloginAccount: $("#relogin-account"),
-  courseList: $("#course-list"),
-  courseCount: $("#course-count"),
-  selectionQueue: $("#selection-queue"),
-  selectionQueueCount: $("#selection-queue-count"),
-  startJob: $("#start-job"),
-  stopAllJobs: $("#stop-all-jobs"),
-  managedJobList: $("#managed-job-list"),
-  managedJobsSummary: $("#managed-jobs-summary"),
-  concurrencyLimits: $("#concurrency-limits"),
-  queueLimitHint: $("#queue-limit-hint"),
-  jobFilterAccount: $("#job-filter-account"),
-  jobFilterState: $("#job-filter-state"),
-  jobSearch: $("#job-search"),
-  jobVisibleCount: $("#job-visible-count"),
-  jobShowMore: $("#job-show-more"),
-  selectedTaskHeading: $("#selected-task-heading"),
-  selectedTaskContext: $("#selected-task-context"),
-  showExternalProgress: $("#show-external-progress"),
-  jobCommand: $("#job-command"),
-  jobLog: $("#job-log"),
-  logLineCount: $("#log-line-count"),
-  progressCard: $("#progress-card"),
-  progressStatus: $("#progress-status-badge"),
-  progressMessage: $("#progress-message"),
-  progressSource: $("#progress-source"),
-  progressUpdated: $("#progress-updated"),
-  progressExternalNotice: $("#progress-external-notice"),
-  progressCourse: $("#progress-course"),
-  progressCourseMeta: $("#progress-course-meta"),
-  progressChapter: $("#progress-chapter"),
-  progressChapterMeta: $("#progress-chapter-meta"),
-  progressTaskType: $("#progress-task-type"),
-  progressLiveLabel: $("#progress-live-label"),
-  progressTaskTitle: $("#progress-task-title"),
-  progressTaskValue: $("#progress-task-value"),
-  progressTaskHint: $("#progress-task-hint"),
-  progressPercent: $("#progress-percent"),
-  progressBar: $("#progress-bar"),
-  progressChapterPercent: $("#progress-chapter-percent"),
-  progressChapterBar: $("#progress-chapter-bar"),
-  progressVideos: $("#progress-videos"),
-  progressDocuments: $("#progress-documents"),
-  progressQuestions: $("#progress-questions"),
-  progressBatchPercent: $("#progress-batch-percent"),
-  progressBatchLabel: $("#progress-batch-label"),
-  progressBatchHint: $("#progress-batch-hint"),
-  progressBatchBar: $("#progress-batch-bar"),
-  metricTaskValue: $("#metric-task-value"),
-  metricTaskMeta: $("#metric-task-meta"),
-  metricTaskRing: $("#metric-task-ring"),
-  metricTaskRingValue: $("#metric-task-ring-value"),
-  metricChapterValue: $("#metric-chapter-value"),
-  metricChapterMeta: $("#metric-chapter-meta"),
-  metricChapterRing: $("#metric-chapter-ring"),
-  metricChapterRingValue: $("#metric-chapter-ring-value"),
-  metricBatchValue: $("#metric-batch-value"),
-  metricBatchMeta: $("#metric-batch-meta"),
-  metricBatchRing: $("#metric-batch-ring"),
-  metricBatchRingValue: $("#metric-batch-ring-value"),
-  metricProcessedValue: $("#metric-processed-value"),
-  configForm: $("#config-form"),
-  searcherList: $("#searcher-list"),
-  searcherEmpty: $("#searcher-empty"),
-  toastRegion: $("#toast-region"),
-  loginDialog: $("#login-dialog"),
-  loginTitle: $("#login-title"),
-  loginError: $("#login-error"),
-  passwordForm: $("#password-login-form"),
-  loginPhone: $("#login-phone"),
-  loginPassword: $("#login-password"),
-  rememberPassword: $("#remember-password"),
-  passwordStatus: $("#password-login-status"),
-  passwordSubmit: $("#password-login-submit"),
-  passwordPanel: $("#password-login-panel"),
-  qrPanel: $("#qr-login-panel"),
-  qrCode: $("#qr-code"),
-  qrOverlay: $("#qr-overlay"),
-  qrStatusDot: $("#qr-status-dot"),
-  qrStatus: $("#qr-status"),
-  qrStatusMessage: $("#qr-status-message"),
-  qrExpiry: $("#qr-expiry"),
-  qrRefresh: $("#qr-refresh"),
-};
-
-const searcherTypes = {
-  jsonFileSearcher: {
-    label: "JSON 本地题库",
-    fields: [field("file_path", "题库文件", "text", "questions.json")],
-  },
-  sqliteSearcher: {
-    label: "SQLite 本地题库",
-    fields: [
-      field("file_path", "数据库文件", "text", "questions.db"),
-      field("table", "数据表", "text", "question"),
-      field("req_field", "题目字段", "text", "question"),
-      field("rsp_field", "答案字段", "text", "answer"),
-    ],
-  },
-  restApiSearcher: {
-    label: "REST API",
-    fields: restFields(true),
-  },
-  JsonApiSearcher: {
-    label: "JSON API",
-    fields: restFields(false),
-  },
-  EnncySearcher: {
-    label: "Enncy 题库",
-    fields: [field("token", "Token", "password")],
-  },
-  CxSearcher: {
-    label: "网课小工具（Go题）",
-    fields: [field("token", "Token", "password")],
-  },
-  TiKuHaiSearcher: {
-    label: "题库海",
-    fields: [field("token", "Token", "password")],
-  },
-  LyCk6Searcher: {
-    label: "冷月题库",
-    fields: [field("token", "Token", "password"), field("gpt", "GPT 模式", "number", 0)],
-  },
-  MukeSearcher: {
-    label: "Muke 题库",
-    fields: [],
-  },
-  LemonSearcher: {
-    label: "柠檬题库",
-    fields: [field("token", "Token", "password")],
-  },
-  OpenAISearcher: {
-    label: "OpenAI 兼容模型",
-    fields: [
-      field("base_url", "API 地址", "url", "https://api.openai.com/v1/", true),
-      field("api_key", "API Key", "password", "", true),
-      field("model", "模型", "text", "gpt-4o-mini"),
-      field("system_prompt", "系统提示词", "textarea", "", true),
-      field("prompt", "提问模板", "textarea", "请回答下这个{type}：\\n{value}\\n{options}", true),
-    ],
-  },
-};
-
-function field(name, label, kind = "text", defaultValue = "", wide = false) {
-  return { name, label, kind, defaultValue, wide };
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
 
-function restFields(withMethod) {
-  const fields = [field("url", "接口地址", "url", "", true)];
-  if (withMethod) fields.push(field("method", "请求方法", "method", "POST"));
-  fields.push(
-    field("q_field", "题目字段", "text", "question"),
-    field("o_field", "选项字段", "text", ""),
-    field("a_field", "答案 JSONPath", "text", "$.data", true),
-    field("headers", "请求头（JSON）", "json", {}, true),
-    field("ext_params", "附加参数（JSON）", "json", {}, true),
-  );
-  return fields;
-}
+/* ====================================================================== 网络 */
 
 class APIError extends Error {
-  constructor(status, code, message, payload = null) {
+  constructor(status, code, message) {
     super(message);
-    this.name = "APIError";
     this.status = status;
     this.code = code;
-    this.payload = payload;
   }
 }
 
-async function api(path, options = {}) {
-  const {
-    timeoutMs = 15000,
-    signal: upstreamSignal,
-    ...fetchOptions
-  } = options;
+async function api(path, { method = "GET", body, timeoutMs = 20000 } = {}) {
   const controller = new AbortController();
-  let timedOut = false;
-  const abortFromUpstream = () => controller.abort();
-  if (upstreamSignal) {
-    if (upstreamSignal.aborted) controller.abort();
-    else upstreamSignal.addEventListener("abort", abortFromUpstream, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const init = { method, signal: controller.signal, headers: {} };
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
   }
-  const timeout = window.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, Math.max(1000, Number(timeoutMs) || 15000));
-  const request = {
-    ...fetchOptions,
-    signal: controller.signal,
-    headers: { ...(fetchOptions.headers || {}) },
-  };
-  if (request.body && typeof request.body !== "string") {
-    request.headers["Content-Type"] = "application/json";
-    request.body = JSON.stringify(request.body);
-  }
-
   try {
-    const response = await fetch(path, request);
-    const contentType = response.headers.get("content-type") || "";
-    const payload = contentType.includes("application/json")
-      ? await response.json().catch(() => null)
-      : await response.text().catch(() => "");
-    if (!response.ok) {
-      const error = payload?.error;
-      const code = error?.code || payload?.code || `http_${response.status}`;
-      const detail = error?.message || (typeof error === "string" ? error : null) || payload?.message || `HTTP ${response.status}`;
-      throw new APIError(response.status, String(code), String(detail), payload);
+    const response = await fetch(path, init);
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
     }
-    return payload;
+    if (!response.ok) {
+      throw new APIError(response.status, data?.code || "http_error", data?.error || `请求失败（HTTP ${response.status}）`);
+    }
+    return data;
   } catch (error) {
     if (error instanceof APIError) throw error;
-    if (error?.name === "AbortError") {
-      const message = timedOut ? `本地服务请求超时（${Math.round(Number(timeoutMs) / 1000)} 秒）` : "请求已取消";
-      throw new APIError(0, timedOut ? "request_timeout" : "request_aborted", message);
-    }
-    throw new APIError(0, "network_error", `无法连接本地服务：${error.message}`);
+    if (error.name === "AbortError") throw new APIError(0, "timeout", "请求超时，请检查后端是否仍在运行");
+    throw new APIError(0, "network", "无法连接到 CxKitty 后端");
   } finally {
-    window.clearTimeout(timeout);
-    upstreamSignal?.removeEventListener?.("abort", abortFromUpstream);
+    clearTimeout(timer);
   }
 }
 
-function toast(message, type = "error", title = "操作失败") {
+function toast(message, type = "error", title) {
   const node = document.createElement("div");
-  node.className = `toast toast-${type}`;
-  node.innerHTML = `
-    <span class="toast-icon" aria-hidden="true">${type === "success" ? "✓" : "!"}</span>
-    <span><strong></strong><small></small></span>
-    <button type="button" aria-label="关闭通知">×</button>
-  `;
-  $("strong", node).textContent = title;
-  $("small", node).textContent = message;
-  const remove = () => node.remove();
-  $("button", node).addEventListener("click", remove);
-  elements.toastRegion.append(node);
-  window.setTimeout(remove, type === "success" ? 3200 : 6000);
+  node.className = `toast ${type}`;
+  node.innerHTML = `<strong>${escapeHtml(title || (type === "success" ? "完成" : type === "info" ? "提示" : "操作失败"))}</strong><span>${escapeHtml(message)}</span>`;
+  $("#toasts").append(node);
+  setTimeout(() => node.remove(), type === "error" ? 6000 : 3200);
 }
 
-function setBusy(button, busy, busyText = "处理中…") {
-  if (!button) return;
-  if (busy) {
-    button.dataset.originalText = button.textContent;
-    button.textContent = busyText;
-    button.disabled = true;
-  } else {
-    button.textContent = button.dataset.originalText || button.textContent;
+async function withBusy(button, task) {
+  if (!button) return task();
+  button.classList.add("busy");
+  button.disabled = true;
+  try {
+    return await task();
+  } finally {
+    button.classList.remove("busy");
     button.disabled = false;
   }
 }
 
+/* ====================================================================== 格式化 */
+
+function parseTime(value) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : null;
+}
+
+function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h) return `${h} 小时 ${m} 分`;
+  if (m) return `${m} 分 ${s} 秒`;
+  return `${s} 秒`;
+}
+
+function formatClock(value) {
+  const time = parseTime(value);
+  if (time === null) return "—";
+  const date = new Date(time);
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return date.toLocaleString("zh-CN", sameDay ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function elapsed(job) {
+  const start = parseTime(job.started_at);
+  if (start === null) return null;
+  const end = parseTime(job.finished_at) ?? Date.now();
+  return end - start;
+}
+
+function taskValue(task) {
+  if (task.type === "video" && task.total) {
+    const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+    return `${fmt(task.current)} / ${fmt(task.total)}`;
+  }
+  if (task.total) return `${task.current}/${task.total}${task.unit || ""}`;
+  return "";
+}
+
+/* ====================================================================== 视图切换 */
+
 function switchView(name) {
-  const target = name === "config" ? "config" : "dashboard";
-  $$(".view").forEach((view) => {
-    view.hidden = view.id !== `view-${target}`;
-  });
-  $$("[data-view-target]").forEach((button) => {
-    const active = button.dataset.viewTarget === target;
-    button.classList.toggle("is-active", active);
-    if (active) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
-  });
-  document.title = `${target === "config" ? "项目配置" : "任务概览"} · CxKitty`;
-  if (location.hash !== `#${target}`) history.replaceState(null, "", `#${target}`);
-  if (target === "config" && state.config === null) loadConfig();
+  $$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === name));
+  $$(".view").forEach((view) => view.classList.toggle("active", view.id === `view-${name}`));
+  history.replaceState(null, "", `#${name}`);
+  if (name === "settings" && !state.config) loadConfig();
+  if (name === "accounts") renderAccounts();
 }
 
-async function refreshHealth(showError = false) {
-  try {
-    const health = await api("/api/health");
-    const online = health?.ok === true;
-    elements.serviceDot.className = `status-dot ${online ? "is-online" : "is-offline"}`;
-    elements.serviceStatus.textContent = online ? "在线" : "异常";
-  } catch (error) {
-    elements.serviceDot.className = "status-dot is-offline";
-    elements.serviceStatus.textContent = "离线";
-    if (showError) toast(error.message);
-  }
+/* ====================================================================== 账号 */
+
+function accountByPuid(puid) {
+  return state.accounts.find((account) => account.puid === String(puid));
 }
 
-async function refreshRuntimeSettings() {
-  try {
-    const config = await api("/api/config", { timeoutMs: 5000 });
-    const speed = Number(config?.video?.speed);
-    state.videoSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
-  } catch (_error) {
-    state.videoSpeed = 1;
-  }
+function accountLabel(puid) {
+  const account = accountByPuid(puid);
+  return account ? `${account.name || "未命名"}（${account.phone}）` : `puid ${puid}`;
 }
 
-async function loadAccounts(showToast = true, preferredAccount = null) {
-  const button = $("#refresh-accounts");
-  setBusy(button, true);
+async function loadAccounts({ quiet = false } = {}) {
   try {
-    const previous = elements.accountSelect.value;
     state.accounts = (await api("/api/accounts")) || [];
-    elements.accountSelect.replaceChildren();
-    if (!state.accounts.length) {
-      elements.accountSelect.append(new Option("没有可用账号", ""));
-      elements.accountHint.textContent = "点击“登录账号”，使用密码或二维码添加第一个账号。";
-      updateAccountSessionUI();
-      renderCourses([]);
-      return;
-    }
-    for (const account of state.accounts) {
-      const label = `${account.index}. ${account.name || "未命名"} · ${account.phone || account.puid || ""}${account.has_password ? " · 已存密码" : ""}`;
-      elements.accountSelect.append(new Option(label, String(account.index)));
-    }
-    const preferred = preferredAccount && state.accounts.find((account) =>
-      (preferredAccount.index !== undefined && String(account.index) === String(preferredAccount.index)) ||
-      (preferredAccount.puid !== undefined && String(account.puid) === String(preferredAccount.puid))
-    );
-    const hasPrevious = state.accounts.some((account) => String(account.index) === previous);
-    elements.accountSelect.value = preferred
-      ? String(preferred.index)
-      : hasPrevious
-        ? previous
-        : String(state.accounts[0].index);
-    elements.accountHint.textContent = `已加载 ${state.accounts.length} 个本地账号。`;
-    updateAccountSessionUI();
-    await loadCourses(false);
-    if (showToast) toast("账号与课程列表已刷新。", "success", "刷新完成");
   } catch (error) {
-    toast(error.message);
-    elements.accountSelect.replaceChildren(new Option("账号加载失败", ""));
-    updateAccountSessionUI(true);
-  } finally {
-    setBusy(button, false);
-  }
-}
-
-function selectedAccount() {
-  return accountByIndex(elements.accountSelect.value);
-}
-
-function updateAccountSessionUI(expired = false) {
-  const account = selectedAccount();
-  elements.reloginAccount.disabled = !account;
-  if (!account) {
-    elements.accountSessionBadge.className = "account-session-badge is-unknown";
-    elements.accountSessionBadge.textContent = "未选择账号";
+    if (!quiet) toast(error.message, "error", "读取账号失败");
     return;
   }
-  elements.accountSessionBadge.className = `account-session-badge ${expired ? "is-expired" : "is-ready"}`;
-  elements.accountSessionBadge.textContent = expired
-    ? "会话失效，需重新登录"
-    : account.has_password
-      ? "会话可用 · 已存密码"
-      : "会话可用 · 未存密码";
+  if (!accountByPuid(state.accountPuid)) state.accountPuid = state.accounts[0]?.puid || "";
+  renderAccountSelect();
+  renderAccounts();
+  renderJobAccountFilter();
 }
 
-function setLoginError(message = "") {
-  elements.loginError.textContent = message;
-  elements.loginError.hidden = !message;
+function renderAccountSelect() {
+  const select = $("#account-select");
+  select.replaceChildren(
+    ...(state.accounts.length
+      ? state.accounts.map((account) => new Option(`${account.name || "未命名"} · ${account.phone}`, account.puid))
+      : [new Option("还没有账号，请先添加", "")]),
+  );
+  select.value = state.accountPuid;
+  select.disabled = !state.accounts.length;
+  const hint = $("#account-hint");
+  hint.classList.remove("warn");
+  if (!state.accounts.length) {
+    hint.innerHTML = `<button class="link" type="button" data-action="add-account">添加账号</button> 后即可选择课程`;
+  } else {
+    const account = accountByPuid(state.accountPuid);
+    const busy = account ? account.running + account.queued : 0;
+    hint.textContent = busy ? `该账号有 ${account.running} 个任务运行、${account.queued} 个排队` : "";
+  }
+  if (state.accountPuid && !state.courses.has(state.accountPuid)) loadCourses();
+  else renderCourses();
 }
 
-function clearQrTimers() {
-  if (state.auth.poller) window.clearTimeout(state.auth.poller);
-  if (state.auth.countdown) window.clearInterval(state.auth.countdown);
-  state.auth.poller = null;
-  state.auth.countdown = null;
+function renderAccounts() {
+  const grid = $("#account-grid");
+  if (!state.accounts.length) {
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><strong>还没有账号</strong><span>点击右上角“添加账号”，使用密码或学习通 App 扫码登录。</span></div>`;
+    return;
+  }
+  grid.innerHTML = state.accounts
+    .map(
+      (account) => `
+      <article class="card account-card">
+        <div class="account-top">
+          <div class="avatar">${escapeHtml((account.name || "?").slice(0, 1))}</div>
+          <div>
+            <strong>${escapeHtml(account.name || "未命名")}</strong>
+            <small>${escapeHtml(account.phone)} · puid ${escapeHtml(account.puid)}</small>
+          </div>
+        </div>
+        <div class="account-tags">
+          <span class="badge ${account.has_password ? "completed" : ""}">${account.has_password ? "已保存密码" : "未保存密码"}</span>
+          ${account.running ? `<span class="badge running">${account.running} 个运行中</span>` : ""}
+          ${account.queued ? `<span class="badge queued">${account.queued} 个排队</span>` : ""}
+        </div>
+        <div class="account-actions">
+          <button class="btn sm primary" type="button" data-action="pick-account" data-puid="${escapeHtml(account.puid)}">选择课程</button>
+          <button class="btn sm ghost" type="button" data-action="relogin" data-puid="${escapeHtml(account.puid)}">重新登录</button>
+        </div>
+      </article>`,
+    )
+    .join("");
 }
 
-function stopQrFlow(cancel = true) {
-  clearQrTimers();
-  const flowId = state.auth.flowId;
-  state.auth.flowId = null;
-  state.auth.expiresAt = null;
-  state.auth.generation += 1;
-  if (cancel && flowId && !["succeeded", "expired", "failed", "cancelled"].includes(state.auth.qrState)) {
-    void api(`/api/auth/qr/${encodeURIComponent(flowId)}/cancel`, { method: "POST" }).catch(() => {});
+/* ====================================================================== 课程 */
+
+async function loadCourses({ refresh = false, button } = {}) {
+  const puid = state.accountPuid;
+  if (!puid) return renderCourses();
+  const list = $("#course-list");
+  if (!state.courses.has(puid) || refresh) list.innerHTML = `<div class="empty">正在拉取课程…</div>`;
+  await withBusy(button, async () => {
+    try {
+      const courses = await api(`/api/courses?puid=${encodeURIComponent(puid)}${refresh ? "&refresh=1" : ""}`, { timeoutMs: 45000 });
+      state.courses.set(puid, courses || []);
+    } catch (error) {
+      if (puid !== state.accountPuid) return;
+      const expired = error.code === "session_expired";
+      list.innerHTML = `<div class="empty"><strong>${expired ? "账号会话已失效" : "拉取课程失败"}</strong><span>${escapeHtml(error.message)}</span>${
+        expired ? `<button class="btn sm primary" type="button" data-action="relogin" data-puid="${escapeHtml(puid)}">重新登录</button>` : `<button class="btn sm" type="button" data-action="reload-courses">重试</button>`
+      }</div>`;
+      return;
+    }
+    if (puid === state.accountPuid) renderCourses();
+  });
+}
+
+function activeKeys() {
+  const keys = new Set();
+  for (const job of state.payload.jobs) if (ACTIVE.has(job.state)) keys.add(`${job.puid}|${job.course}`);
+  return keys;
+}
+
+function renderCourses() {
+  const list = $("#course-list");
+  const puid = state.accountPuid;
+  if (!puid) {
+    list.innerHTML = `<div class="empty">请先选择账号</div>`;
+    return;
+  }
+  const courses = state.courses.get(puid);
+  if (!courses) return;
+  const query = $("#course-search").value.trim().toLowerCase();
+  const hideEnded = $("#hide-ended").checked;
+  const running = activeKeys();
+  const visible = courses.filter(
+    (course) =>
+      (!hideEnded || course.state !== "已结课") &&
+      (!query || course.name.toLowerCase().includes(query) || String(course.teacher || "").toLowerCase().includes(query)),
+  );
+  if (!visible.length) {
+    list.innerHTML = `<div class="empty">${courses.length ? "没有匹配的课程" : "该账号没有课程"}</div>`;
+    return;
+  }
+  list.innerHTML = visible
+    .map((course) => {
+      const key = `${puid}|${course.selector}`;
+      const selected = state.basket.has(key);
+      const busy = running.has(key);
+      return `
+      <label class="course ${selected ? "selected" : ""} ${busy ? "busy" : ""}" role="listitem">
+        <input type="checkbox" data-course="${course.index}" ${selected ? "checked" : ""} ${busy ? "disabled" : ""} />
+        <span class="course-name">
+          <strong title="${escapeHtml(course.name)}">${escapeHtml(course.name)}</strong>
+          <small>${escapeHtml(course.teacher || "")}${course.state === "已结课" ? " · 已结课" : ""}</small>
+        </span>
+        <span>${busy ? `<span class="tag on">运行中</span>` : `<button class="link" type="button" data-exam="${course.index}">考试</button>`}</span>
+      </label>`;
+    })
+    .join("");
+}
+
+function toggleCourse(index, checked) {
+  const puid = state.accountPuid;
+  const course = state.courses.get(puid)?.[index];
+  if (!course) return;
+  const key = `${puid}|${course.selector}`;
+  if (checked) {
+    state.basket.set(key, { puid, selector: course.selector, name: course.name, kind: "course" });
+  } else {
+    state.basket.delete(key);
+  }
+  renderCourses();
+  renderBasket();
+}
+
+function renderBasket() {
+  const items = [...state.basket.entries()];
+  $("#basket").hidden = !items.length;
+  $("#basket-count").textContent = items.length;
+  $("#btn-start").disabled = !items.length;
+  $("#btn-start").textContent = items.length ? `启动 ${items.length} 个任务` : "启动任务";
+  const multiAccount = new Set(items.map(([, item]) => item.puid)).size > 1;
+  $("#basket-list").innerHTML = items
+    .map(
+      ([key, item]) => `
+      <li>
+        ${item.kind === "exam" ? `<em class="kind-tag">考试</em>` : ""}
+        <span title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
+        ${multiAccount ? `<small>${escapeHtml(accountByPuid(item.puid)?.name || item.puid)}</small>` : ""}
+        <button class="icon-btn" type="button" data-unbasket="${escapeHtml(key)}" aria-label="移除">✕</button>
+      </li>`,
+    )
+    .join("");
+  const limits = state.payload.limits || {};
+  $("#start-hint").textContent = `全局上限 ${limits.max_jobs ?? "—"}、单账号上限 ${limits.max_per_account ?? "—"}，超出部分自动排队。`;
+}
+
+async function startJobs(button) {
+  const items = [...state.basket.values()];
+  if (!items.length) return;
+  await withBusy(button, async () => {
+    try {
+      const result = await api("/api/jobs/start", {
+        method: "POST",
+        body: { jobs: items.map((item) => ({ puid: item.puid, course: item.selector, course_name: item.name })) },
+      });
+      for (const job of result.accepted || []) state.basket.delete(`${job.puid}|${job.course}`);
+      const accepted = result.accepted?.length || 0;
+      const queued = (result.accepted || []).filter((job) => job.state === "queued").length;
+      if (accepted) toast(queued ? `${accepted} 个任务已提交，其中 ${queued} 个排队等待` : `${accepted} 个任务已启动`, "success", "已提交");
+      if (result.rejected?.length) toast(result.rejected.map((item) => item.message).join("；"), "error", `${result.rejected.length} 个任务未提交`);
+      setScope("active");
+      applyPayload(await api("/api/jobs"));
+    } catch (error) {
+      toast(error.message, "error", "启动失败");
+    }
+    renderBasket();
+    renderCourses();
+  });
+}
+
+/* ---------------------------------------------------------------- 考试 */
+
+async function openExams(index) {
+  const puid = state.accountPuid;
+  const course = state.courses.get(puid)?.[index];
+  if (!course) return;
+  const dialog = $("#exam-dialog");
+  $("#exam-title").textContent = `《${course.name}》的考试`;
+  $("#exam-list").innerHTML = `<div class="empty">正在拉取考试列表…</div>`;
+  const config = state.config || (await api("/api/config").catch(() => null));
+  const confirm = config?.exam?.confirm_submit !== false;
+  $("#exam-note").textContent = confirm
+    ? "当前开启了“交卷前需要确认”：WebUI 中会答完题并保留作答，但不会交卷。需要自动交卷请到设置中关闭。"
+    : "将自动作答并交卷，开始后考试即开始计时。";
+  dialog.showModal();
+  try {
+    const exams = await api(`/api/exams?puid=${encodeURIComponent(puid)}&course=${index}`, { timeoutMs: 45000 });
+    if (!exams.length) {
+      $("#exam-list").innerHTML = `<div class="empty">该课程没有考试</div>`;
+      return;
+    }
+    $("#exam-list").innerHTML = exams
+      .map(
+        (exam, i) => `
+        <div class="exam-item">
+          <div><strong>${escapeHtml(exam.name)}</strong><small>${escapeHtml(exam.status)}${exam.expire_time ? ` · ${escapeHtml(exam.expire_time)}` : ""}</small></div>
+          <button class="btn sm ${exam.status === "已完成" ? "ghost" : "primary"}" type="button" data-add-exam="${i}" ${exam.status === "已完成" ? "disabled" : ""}>${exam.status === "已完成" ? "已完成" : "加入"}</button>
+        </div>`,
+      )
+      .join("");
+    $("#exam-list").onclick = (event) => {
+      const button = event.target.closest("[data-add-exam]");
+      if (!button) return;
+      const exam = exams[Number(button.dataset.addExam)];
+      state.basket.set(`${puid}|${exam.selector}`, { puid, selector: exam.selector, name: `${course.name} · ${exam.name}`, kind: "exam" });
+      renderBasket();
+      button.textContent = "已加入";
+      button.disabled = true;
+    };
+  } catch (error) {
+    $("#exam-list").innerHTML = `<div class="empty"><strong>拉取考试失败</strong><span>${escapeHtml(error.message)}</span></div>`;
   }
 }
 
-function openLogin(mode = "add", account = null, trigger = document.activeElement) {
-  state.auth.open = true;
-  state.auth.mode = mode;
-  state.auth.targetAccount = account;
-  state.auth.trigger = trigger instanceof HTMLElement ? trigger : null;
-  elements.loginDialog.hidden = false;
-  elements.loginDialog.dataset.mode = mode;
-  document.body.classList.add("login-modal-open");
-  elements.loginTitle.textContent = mode === "relogin"
-    ? `重新登录 · ${account?.name || `账号 ${account?.index ?? ""}`}`
-    : "登录账号";
-  elements.loginPhone.disabled = mode === "relogin";
-  elements.loginPhone.value = mode === "relogin" ? String(account?.phone || "") : "";
-  elements.loginPassword.type = "password";
-  elements.loginPassword.value = "";
-  $("#toggle-login-password").textContent = "显示";
-  $("#toggle-login-password").setAttribute("aria-label", "显示密码");
-  elements.rememberPassword.checked = true;
-  elements.passwordStatus.textContent = mode === "relogin" && account?.has_password
-    ? "可先使用已保存密码自动重登，也可以在此输入新密码。"
-    : "";
-  setLoginError();
-  switchLoginMethod("password");
-  window.setTimeout(() => (mode === "relogin" ? elements.loginPassword : elements.loginPhone).focus(), 0);
+/* ====================================================================== 任务列表 */
+
+function applyPayload(payload) {
+  if (!payload) return;
+  const previousActive = activeKeys();
+  state.payload = payload;
+  renderStats();
+  renderJobs();
+  renderCliRuns();
+  renderBasket();
+  // 运行状态变化会影响课程列表的“运行中”标记与账号计数
+  const nowActive = activeKeys();
+  if (previousActive.size !== nowActive.size || [...nowActive].some((key) => !previousActive.has(key))) {
+    renderCourses();
+    loadAccounts({ quiet: true });
+  }
+  if (state.drawerJobId) renderDrawerSummary();
 }
 
-function closeLogin({ cancelQr = true, restoreFocus = true } = {}) {
-  if (!state.auth.open) return;
-  stopQrFlow(cancelQr);
-  state.auth.open = false;
-  state.auth.submitting = false;
-  elements.loginDialog.hidden = true;
-  elements.loginPassword.value = "";
-  document.body.classList.remove("login-modal-open");
-  setLoginError();
-  if (restoreFocus) state.auth.trigger?.focus();
+function renderStats() {
+  const { summary = {}, limits = {}, counters = {} } = state.payload;
+  const running = (summary.running || 0) + (summary.starting || 0) + (summary.stopping || 0);
+  $("#stat-running").textContent = running;
+  $("#stat-limit").textContent = `全局上限 ${limits.max_jobs ?? "—"}`;
+  $("#stat-queued").textContent = summary.queued || 0;
+  $("#stat-per-account").textContent = `单账号上限 ${limits.max_per_account ?? "—"}`;
+  $("#stat-completed").textContent = summary.completed || 0;
+  $("#stat-failed").textContent = `失败 ${(summary.failed || 0) + (summary.interrupted || 0)} · 取消 ${summary.cancelled || 0}`;
+  const items = (counters.videos || 0) + (counters.documents || 0) + (counters.questions || 0);
+  $("#stat-items").textContent = items;
+  $("#stat-items-detail").textContent = `视频 ${counters.videos || 0} · 文档 ${counters.documents || 0} · 题目 ${counters.questions || 0}`;
+  const badge = $("#nav-running");
+  badge.hidden = !running;
+  badge.textContent = running;
+  document.title = running ? `(${running}) CxKitty 控制台` : "CxKitty 控制台";
+}
+
+function renderJobAccountFilter() {
+  const select = $("#job-account-filter");
+  const current = select.value;
+  select.replaceChildren(new Option("全部账号", ""), ...state.accounts.map((account) => new Option(account.name || account.phone, account.puid)));
+  select.value = accountByPuid(current) ? current : "";
+}
+
+function visibleJobs() {
+  const query = $("#job-search").value.trim().toLowerCase();
+  const account = $("#job-account-filter").value;
+  return state.payload.jobs.filter((job) => {
+    if (state.scope === "active" && !ACTIVE.has(job.state)) return false;
+    if (state.scope === "history" && ACTIVE.has(job.state)) return false;
+    if (account && job.puid !== account) return false;
+    if (query && !`${job.display_name} ${job.account_name} ${job.course}`.toLowerCase().includes(query)) return false;
+    return true;
+  });
+}
+
+function jobCardHtml(job) {
+  const progress = job.progress || {};
+  const chapters = progress.chapters || {};
+  const active = ACTIVE.has(job.state);
+  const tasks = (progress.active_tasks || []).slice(0, 6);
+  const meta = [];
+  if (job.account_name) meta.push(`账号 ${escapeHtml(job.account_name)}`);
+  if (job.kind === "exam") meta.push("考试");
+  if (chapters.finished + chapters.pending > 0) meta.push(`章节 ${chapters.finished}/${chapters.finished + chapters.pending}`);
+  const counters = progress.counters || {};
+  if (counters.videos || counters.documents || counters.questions) meta.push(`视频 ${counters.videos} · 文档 ${counters.documents} · 题目 ${counters.questions}`);
+  if (counters.failed_tasks) meta.push(`<span style="color:var(--red)">失败任务 ${counters.failed_tasks}</span>`);
+  const duration = elapsed(job);
+  if (duration !== null) meta.push(`${active ? "已运行" : "用时"} ${formatDuration(duration)}`);
+  if (job.state === "queued" && job.queue_position) meta.push(`队列第 ${job.queue_position} 位`);
+  const message = active ? progress.message : job.state === "completed" ? "" : progress.message;
+  const actions = active
+    ? `<button class="btn sm danger-ghost" type="button" data-stop="${job.job_id}">${job.state === "queued" ? "取消" : "停止"}</button>`
+    : `<button class="btn sm ghost" type="button" data-retry="${job.job_id}">重试</button>`;
+  return `
+    <div class="job-top">
+      <div class="job-title">
+        <strong title="${escapeHtml(job.display_name)}">${escapeHtml(job.display_name)}</strong>
+        <small>${escapeHtml(job.course)} · ${formatClock(job.created_at)}</small>
+      </div>
+      <div class="job-right">
+        <span class="badge ${job.state}">${STATE_LABEL[job.state] || job.state}</span>
+        ${actions}
+      </div>
+    </div>
+    ${
+      job.state === "queued"
+        ? ""
+        : `<div class="job-progress"><div class="bar ${active ? "blue" : ""}"><i style="width:${job.percent || 0}%"></i></div><b>${(job.percent || 0).toFixed(1)}%</b></div>`
+    }
+    ${
+      tasks.length && active
+        ? `<div class="subtasks">${tasks
+            .map(
+              (task) => `
+          <div class="subtask">
+            <span class="kind ${escapeHtml(task.type)}">${KIND_LABEL[task.type] || "任务"}</span>
+            <span class="name" title="${escapeHtml(`${task.chapter} ${task.title}`)}">${escapeHtml(task.title || task.chapter)}</span>
+            <div class="bar thin blue"><i style="width:${task.percent}%"></i></div>
+            <span class="pct">${task.type === "video" ? escapeHtml(taskValue(task)) || `${task.percent}%` : `${task.percent}%`}</span>
+          </div>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+    ${message ? `<div class="job-message">${escapeHtml(message)}</div>` : ""}
+    <div class="job-meta">${meta.map((item) => `<span>${item}</span>`).join("")}</div>`;
+}
+
+function renderJobs() {
+  const container = $("#job-list");
+  const jobs = visibleJobs();
+  if (!jobs.length) {
+    const text =
+      state.scope === "active"
+        ? state.payload.jobs.length
+          ? "当前没有进行中的任务"
+          : "还没有任务，在左侧选择课程后启动"
+        : "没有符合条件的任务";
+    container.innerHTML = `<div class="empty">${text}</div>`;
+    return;
+  }
+  // 保留已有节点，只在内容变化时更新，避免整列表闪烁、按钮失焦
+  const existing = new Map($$(".job", container).map((node) => [node.dataset.id, node]));
+  const ordered = [];
+  for (const job of jobs) {
+    let node = existing.get(job.job_id);
+    const html = jobCardHtml(job);
+    if (!node) {
+      node = document.createElement("article");
+      node.className = "job";
+      node.dataset.id = job.job_id;
+      node.tabIndex = 0;
+    }
+    if (node._html !== html) {
+      node.innerHTML = html;
+      node._html = html;
+    }
+    node.classList.toggle("is-running", job.state === "running");
+    node.classList.toggle("is-failed", ["failed", "interrupted"].includes(job.state));
+    ordered.push(node);
+    existing.delete(job.job_id);
+  }
+  existing.forEach((node) => node.remove());
+  container.querySelector(".empty")?.remove();
+  ordered.forEach((node, index) => {
+    if (container.children[index] !== node) container.insertBefore(node, container.children[index] || null);
+  });
+}
+
+function renderCliRuns() {
+  const runs = state.payload.cli_runs || [];
+  const details = $("#cli-runs");
+  details.hidden = !runs.length;
+  $("#cli-count").textContent = runs.length;
+  if (!runs.length) return;
+  if (runs.some((run) => run.active)) details.open = true;
+  $("#cli-list").innerHTML = runs
+    .map((run) => {
+      const tasks = run.progress?.active_tasks || [];
+      return `
+      <article class="job" style="cursor:default">
+        <div class="job-top">
+          <div class="job-title"><strong>${escapeHtml(run.display_name)}</strong><small>命令行 · PID ${escapeHtml(run.pid ?? "—")} · ${formatClock(run.started_at)}</small></div>
+          <span class="badge ${run.state}">${STATE_LABEL[run.state] || run.state}</span>
+        </div>
+        <div class="job-progress"><div class="bar ${run.active ? "blue" : ""}"><i style="width:${run.percent || 0}%"></i></div><b>${(run.percent || 0).toFixed(1)}%</b></div>
+        ${tasks.length ? `<div class="job-message">${tasks.map((task) => escapeHtml(`${KIND_LABEL[task.type] || "任务"}《${task.title}》${task.percent}%`)).join(" · ")}</div>` : ""}
+      </article>`;
+    })
+    .join("");
+}
+
+function setScope(scope) {
+  state.scope = scope;
+  $$("#job-scope button").forEach((button) => button.classList.toggle("active", button.dataset.scope === scope));
+  renderJobs();
+}
+
+async function stopJob(jobId, button) {
+  await withBusy(button, async () => {
+    try {
+      await api(`/api/jobs/${jobId}/stop`, { method: "POST", timeoutMs: 30000 });
+    } catch (error) {
+      toast(error.message, "error", "停止失败");
+    }
+  });
+}
+
+async function retryJob(jobId, button) {
+  await withBusy(button, async () => {
+    try {
+      await api(`/api/jobs/${jobId}/retry`, { method: "POST" });
+      toast("已重新加入队列", "success", "重试");
+      setScope("active");
+    } catch (error) {
+      toast(error.message, "error", "重试失败");
+    }
+  });
+}
+
+/* ====================================================================== 实时更新 */
+
+function setConn(stateName, text) {
+  const node = $("#conn-state");
+  node.dataset.state = stateName;
+  $("span", node).textContent = text;
+}
+
+function connectEvents() {
+  if (!window.EventSource) return startPolling();
+  state.events?.close();
+  const source = new EventSource("/api/events");
+  state.events = source;
+  source.addEventListener("jobs", (event) => {
+    stopPolling();
+    setConn("live", "实时连接");
+    try {
+      applyPayload(JSON.parse(event.data));
+    } catch {
+      /* 忽略单条损坏消息 */
+    }
+  });
+  source.onerror = () => {
+    setConn("offline", "连接中断，正在重连…");
+    startPolling();
+  };
+}
+
+function startPolling() {
+  if (state.pollTimer) return;
+  state.pollTimer = setInterval(async () => {
+    try {
+      applyPayload(await api("/api/jobs", { timeoutMs: 5000 }));
+      if (!state.events || state.events.readyState === EventSource.CLOSED) setConn("live", "轮询模式");
+    } catch {
+      setConn("offline", "后端未响应");
+    }
+  }, 2000);
+}
+
+function stopPolling() {
+  clearInterval(state.pollTimer);
+  state.pollTimer = null;
+}
+
+/* ====================================================================== 任务详情抽屉 */
+
+function openDrawer(jobId) {
+  state.drawerJobId = jobId;
+  state.log = { jobId, after: 0, lines: [], timer: null, loading: false };
+  $("#log-view").textContent = "";
+  const drawer = $("#job-drawer");
+  drawer.classList.add("open");
+  drawer.setAttribute("aria-hidden", "false");
+  renderDrawerSummary();
+  pollLogs();
+}
+
+function closeDrawer() {
+  state.drawerJobId = null;
+  clearTimeout(state.log.timer);
+  state.log.jobId = null;
+  const drawer = $("#job-drawer");
+  drawer.classList.remove("open");
+  drawer.setAttribute("aria-hidden", "true");
+}
+
+function renderDrawerSummary() {
+  const job = state.payload.jobs.find((item) => item.job_id === state.drawerJobId);
+  if (!job) return;
+  const progress = job.progress || {};
+  const chapters = progress.chapters || {};
+  const counters = progress.counters || {};
+  $("#drawer-title").textContent = job.display_name;
+  $("#drawer-sub").textContent = `${job.account_name || ""} · ${job.course} · 任务 ${job.job_id.slice(0, 8)}`;
+  const tasks = progress.active_tasks || [];
+  $("#drawer-summary").innerHTML = `
+    <div class="job-top" style="margin-bottom:10px">
+      <span class="badge ${job.state}">${STATE_LABEL[job.state] || job.state}</span>
+      <span class="muted tiny">${escapeHtml(progress.message || "")}</span>
+    </div>
+    <div class="job-progress" style="margin-bottom:12px"><div class="bar ${ACTIVE.has(job.state) ? "blue" : ""}"><i style="width:${job.percent || 0}%"></i></div><b>${(job.percent || 0).toFixed(1)}%</b></div>
+    <div class="summary-grid">
+      <div><span>章节</span><strong>${chapters.finished || 0} / ${(chapters.finished || 0) + (chapters.pending || 0)}</strong></div>
+      <div><span>视频 / 文档</span><strong>${counters.videos || 0} / ${counters.documents || 0}</strong></div>
+      <div><span>题目</span><strong>${counters.questions || 0}</strong></div>
+      <div><span>${ACTIVE.has(job.state) ? "已运行" : "用时"}</span><strong>${formatDuration(elapsed(job) ?? NaN)}</strong></div>
+    </div>
+    ${
+      tasks.length && ACTIVE.has(job.state)
+        ? `<div class="subtasks" style="margin-top:12px">${tasks
+            .map(
+              (task) => `<div class="subtask"><span class="kind ${escapeHtml(task.type)}">${KIND_LABEL[task.type] || "任务"}</span><span class="name" title="${escapeHtml(task.title)}">${escapeHtml(task.chapter ? `${task.chapter} · ${task.title}` : task.title)}</span><div class="bar thin blue"><i style="width:${task.percent}%"></i></div><span class="pct">${task.percent}%</span></div>`,
+            )
+            .join("")}</div>`
+        : ""
+    }`;
+  $("#drawer-actions").innerHTML = ACTIVE.has(job.state)
+    ? `<button class="btn danger-ghost" type="button" data-stop="${job.job_id}">${job.state === "queued" ? "取消排队" : "停止任务"}</button>`
+    : `<button class="btn primary" type="button" data-retry="${job.job_id}">重新运行</button>`;
+}
+
+const LOG_LEVEL_RE = / (DEBUG|INFO|WARNING|ERROR|CRITICAL) -> /;
+
+function logClass(text) {
+  const level = text.match(LOG_LEVEL_RE)?.[1];
+  if (level === "ERROR" || level === "CRITICAL" || /Traceback|Error:/.test(text)) return "e";
+  if (level === "WARNING") return "w";
+  if (/成功|完毕|通过|✓/.test(text)) return "ok";
+  if (level === "DEBUG") return "dim";
+  return "";
+}
+
+function levelAllowed(text) {
+  const filter = $("#log-level").value;
+  if (!filter) return true;
+  const level = text.match(LOG_LEVEL_RE)?.[1];
+  if (filter === "ERROR") return level === "ERROR" || level === "CRITICAL" || /Traceback/.test(text);
+  return level === "WARNING" || level === "ERROR" || level === "CRITICAL" || /Traceback/.test(text);
+}
+
+function appendLogLines(lines) {
+  const view = $("#log-view");
+  const follow = $("#log-follow").checked;
+  const fragment = document.createDocumentFragment();
+  for (const text of lines) {
+    if (!levelAllowed(text)) continue;
+    const span = document.createElement("span");
+    const cls = logClass(text);
+    if (cls) span.className = cls;
+    span.textContent = `${text}\n`;
+    fragment.append(span);
+  }
+  view.append(fragment);
+  // 只保留最近 4000 行，防止长时间运行后页面卡顿
+  while (view.childNodes.length > 4000) view.firstChild.remove();
+  if (follow) view.scrollTop = view.scrollHeight;
+}
+
+function rerenderLog() {
+  $("#log-view").textContent = "";
+  appendLogLines(state.log.lines);
+}
+
+async function pollLogs() {
+  const jobId = state.log.jobId;
+  if (!jobId || state.log.loading) return;
+  state.log.loading = true;
+  let delay = 1000;
+  try {
+    const result = await api(`/api/jobs/${jobId}/logs?after=${state.log.after}&limit=2000`, { timeoutMs: 8000 });
+    if (jobId !== state.log.jobId) return;
+    const lines = (result.lines || []).map((line) => line.text);
+    if (result.truncated && state.log.after > 0) lines.unshift("…… 较早的日志已截断 ……");
+    state.log.after = result.next_seq;
+    state.log.lines.push(...lines);
+    if (state.log.lines.length > 6000) state.log.lines.splice(0, state.log.lines.length - 6000);
+    appendLogLines(lines);
+    if (result.next_seq < result.last_seq) delay = 50;
+    const job = state.payload.jobs.find((item) => item.job_id === jobId);
+    if (job && !ACTIVE.has(job.state) && result.next_seq >= result.last_seq) delay = 5000;
+  } catch {
+    delay = 3000;
+  } finally {
+    state.log.loading = false;
+  }
+  if (jobId === state.log.jobId) state.log.timer = setTimeout(pollLogs, delay);
+}
+
+/* ====================================================================== 登录 */
+
+function openLogin(mode = "add", puid = null) {
+  const login = state.login;
+  login.mode = mode;
+  login.puid = puid;
+  const account = puid ? accountByPuid(puid) : null;
+  $("#login-title").textContent = mode === "relogin" ? `重新登录 ${account?.name || ""}` : "添加账号";
+  $("#login-phone").closest(".field").hidden = mode === "relogin";
+  $("#login-phone").value = "";
+  $("#login-password").value = "";
+  $("#login-error").textContent = "";
+  switchLoginMethod("password");
+  $("#login-dialog").showModal();
+  setTimeout(() => (mode === "relogin" ? $("#login-password") : $("#login-phone")).focus(), 30);
 }
 
 function switchLoginMethod(method) {
-  const next = method === "qr" ? "qr" : "password";
-  if (state.auth.method === "qr" && next !== "qr") stopQrFlow(true);
-  state.auth.method = next;
-  elements.loginDialog.dataset.method = next;
-  $$('[data-login-method]', elements.loginDialog).forEach((tab) => {
-    const selected = tab.dataset.loginMethod === next;
-    tab.setAttribute("aria-selected", String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-  });
-  elements.passwordPanel.hidden = next !== "password";
-  elements.qrPanel.hidden = next !== "qr";
-  setLoginError();
-  if (next === "qr") void createQrFlow();
+  state.login.method = method;
+  $$("#login-tabs button").forEach((button) => button.classList.toggle("active", button.dataset.method === method));
+  $$(".login-pane").forEach((pane) => (pane.hidden = pane.dataset.pane !== method));
+  $("#btn-login-submit").hidden = method !== "password";
+  $("#login-error").textContent = "";
+  if (method === "qr") startQr();
+  else stopQr();
 }
 
-function renderQrState(snapshot = {}) {
-  const qrState = String(snapshot.state || state.auth.qrState || "idle");
-  state.auth.qrState = qrState;
-  elements.loginDialog.dataset.qrState = qrState;
-  const labels = {
-    creating: ["is-pending", "生成中", "正在创建本地二维码"],
-    waiting: ["is-running", "等待扫码", "请使用学习通扫描二维码"],
-    scanned: ["is-running", "已扫码", snapshot.nickname ? `${snapshot.nickname}，请在手机确认` : "请在手机端确认登录"],
-    succeeded: ["is-online", "登录成功", "正在刷新本地账号列表"],
-    expired: ["is-failed", "二维码已过期", "请刷新二维码后重新扫码"],
-    failed: ["is-failed", "登录失败", snapshot.message || "二维码验证失败"],
-    cancelled: ["is-idle", "已取消", "二维码登录已取消"],
-  };
-  const [dot, title, message] = labels[qrState] || labels.creating;
-  elements.qrStatusDot.className = `status-dot ${dot}`;
-  elements.qrStatus.textContent = title;
-  elements.qrStatusMessage.textContent = message;
-  elements.qrOverlay.hidden = !["expired", "failed", "cancelled"].includes(qrState);
-  elements.qrOverlay.textContent = qrState === "expired" ? "二维码已过期" : title;
-  elements.qrRefresh.disabled = ["creating", "succeeded"].includes(qrState);
-}
-
-function updateQrCountdown() {
-  const deadline = new Date(state.auth.expiresAt || "").getTime();
-  if (!Number.isFinite(deadline)) {
-    elements.qrExpiry.textContent = "--:--";
-    return;
-  }
-  const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-  elements.qrExpiry.textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  if (seconds === 0 && !["succeeded", "failed", "cancelled"].includes(state.auth.qrState)) {
-    renderQrState({ state: "expired", message: "二维码已失效" });
-    clearQrTimers();
-  }
-}
-
-async function createQrFlow() {
-  stopQrFlow(true);
-  const generation = state.auth.generation;
-  elements.qrCode.hidden = true;
-  elements.qrCode.removeAttribute("src");
-  $(".qr-placeholder", elements.qrPanel).hidden = false;
-  renderQrState({ state: "creating" });
-  try {
-    const snapshot = await api("/api/auth/qr", { method: "POST", body: {} });
-    if (!state.auth.open || state.auth.method !== "qr" || generation !== state.auth.generation) {
-      if (snapshot?.auth_id) void api(`/api/auth/qr/${encodeURIComponent(snapshot.auth_id)}/cancel`, { method: "POST" }).catch(() => {});
-      return;
-    }
-    state.auth.flowId = snapshot.auth_id;
-    state.auth.expiresAt = snapshot.expires_at;
-    elements.qrCode.src = snapshot.image_url || `/api/auth/qr/${encodeURIComponent(snapshot.auth_id)}/image.svg`;
-    elements.qrCode.hidden = false;
-    $(".qr-placeholder", elements.qrPanel).hidden = true;
-    renderQrState(snapshot);
-    updateQrCountdown();
-    state.auth.countdown = window.setInterval(updateQrCountdown, 1000);
-    scheduleQrPoll(generation, snapshot.poll_after_ms || 1000);
-  } catch (error) {
-    if (generation !== state.auth.generation) return;
-    renderQrState({ state: "failed", message: error.message });
-    setLoginError(error.message);
-  }
-}
-
-function scheduleQrPoll(generation, delay = 1000) {
-  clearTimeout(state.auth.poller);
-  state.auth.poller = window.setTimeout(() => void pollQrFlow(generation), Math.max(500, Number(delay) || 1000));
-}
-
-async function pollQrFlow(generation) {
-  if (generation !== state.auth.generation || !state.auth.flowId || !state.auth.open) return;
-  const flowId = state.auth.flowId;
-  try {
-    const snapshot = await api(`/api/auth/qr/${encodeURIComponent(flowId)}`);
-    if (generation !== state.auth.generation) return;
-    state.auth.expiresAt = snapshot.expires_at || state.auth.expiresAt;
-    renderQrState(snapshot);
-    updateQrCountdown();
-    if (snapshot.state === "succeeded") {
-      state.auth.flowId = null;
-      clearQrTimers();
-      await completeAuthentication(snapshot);
-      return;
-    }
-    if (["expired", "failed", "cancelled"].includes(snapshot.state)) {
-      clearQrTimers();
-      return;
-    }
-    scheduleQrPoll(generation, snapshot.poll_after_ms || 1000);
-  } catch (error) {
-    if (generation !== state.auth.generation) return;
-    if (["expired", "failed", "cancelled", "succeeded"].includes(state.auth.qrState)) return;
-    elements.qrStatusMessage.textContent = `${error.message}，正在重试`;
-    scheduleQrPoll(generation, 2000);
-  }
-}
-
-async function completeAuthentication(result) {
-  const preferred = result?.account || state.auth.targetAccount;
-  closeLogin({ cancelQr: false, restoreFocus: false });
-  await loadAccounts(false, preferred);
-  toast("账号已登录并保存到本机。", "success", "登录成功");
-  elements.accountSelect.focus();
-}
-
-async function submitPasswordLogin(event) {
-  event.preventDefault();
-  if (state.auth.submitting || !elements.passwordForm.reportValidity()) return;
-  state.auth.submitting = true;
-  setLoginError();
-  setBusy(elements.passwordSubmit, true, "正在登录…");
-  elements.passwordStatus.textContent = "正在连接学习通并验证账号…";
-  const password = elements.loginPassword.value;
-  try {
-    const rememberPassword = elements.rememberPassword.checked;
-    const result = state.auth.mode === "relogin"
-      ? await api("/api/auth/relogin", {
-          method: "POST",
-          body: {
-            account: Number(state.auth.targetAccount.index),
-            password,
-            remember_password: rememberPassword,
-          },
-        })
-      : await api("/api/auth/password", {
-          method: "POST",
-          body: {
-            phone: elements.loginPhone.value.trim(),
-            password,
-            remember_password: rememberPassword,
-          },
-        });
-    elements.loginPassword.value = "";
-    await completeAuthentication(result);
-  } catch (error) {
-    elements.loginPassword.value = "";
-    setLoginError(error.message);
-    elements.passwordStatus.textContent = "验证失败，请检查后重试。";
-    elements.loginPassword.focus();
-  } finally {
-    state.auth.submitting = false;
-    setBusy(elements.passwordSubmit, false);
-  }
-}
-
-async function reloginSelectedAccount() {
-  const account = selectedAccount();
-  if (!account) return;
-  if (!account.has_password) {
-    openLogin("relogin", account, elements.reloginAccount);
-    return;
-  }
-  setBusy(elements.reloginAccount, true, "自动重登中…");
-  try {
-    const result = await api("/api/auth/relogin", {
-      method: "POST",
-      body: { account: Number(account.index) },
-    });
-    await loadAccounts(false, result?.account || account);
-    toast("已使用本机存档密码重新登录。", "success", "重登成功");
-  } catch (error) {
-    if (error instanceof APIError && error.code === "password_required") {
-      openLogin("relogin", account, elements.reloginAccount);
-    } else {
-      toast(error.message, "error", "自动重登失败");
-      openLogin("relogin", account, elements.reloginAccount);
-      setLoginError(error.message);
-    }
-  } finally {
-    setBusy(elements.reloginAccount, false);
-    updateAccountSessionUI();
-  }
-}
-
-async function loadCourses(showToast = true) {
-  const account = elements.accountSelect.value;
-  const button = $("#refresh-courses");
-  if (account === "") {
-    renderCourses([]);
-    return;
-  }
-  setBusy(button, true, "加载中…");
-  elements.courseList.innerHTML = '<div class="empty-state"><span>···</span><p>正在加载课程</p></div>';
-  try {
-    state.courses = (await api(`/api/courses?account=${encodeURIComponent(account)}`)) || [];
-    state.coursesByAccount[account] = state.courses;
-    renderCourses(state.courses);
-    if (showToast) toast(`已加载 ${state.courses.length} 门课程。`, "success", "课程已刷新");
-  } catch (error) {
-    state.courses = [];
-    renderCourses([]);
-    if (error instanceof APIError && (error.status === 401 || ["session_expired", "authentication_required"].includes(error.code))) {
-      updateAccountSessionUI(true);
-    }
-    toast(error.message);
-  } finally {
-    setBusy(button, false);
-  }
-}
-
-function renderCourses(courses) {
-  const account = elements.accountSelect.value;
-  const selected = state.selections[account] || {};
-  elements.courseList.replaceChildren();
-  elements.courseCount.textContent = `${courses.length} 门课程`;
-  if (!courses.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.innerHTML = "<span aria-hidden=\"true\">◇</span><p>没有可选择的课程</p>";
-    elements.courseList.append(empty);
-    renderSelectionQueue();
-    return;
-  }
-
-  for (const course of courses) {
-    const wrapper = document.createElement("div");
-    wrapper.className = "course-card";
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.id = `course-${account}-${course.index}`;
-    input.value = String(course.index);
-    input.checked = Boolean(selected[String(course.index)]);
-    input.addEventListener("change", () => updateCourseSelection(account, course, input.checked));
-
-    const label = document.createElement("label");
-    label.htmlFor = input.id;
-    const check = document.createElement("span");
-    check.className = "course-check";
-    check.textContent = "✓";
-    const meta = document.createElement("span");
-    meta.className = "course-meta";
-    const name = document.createElement("strong");
-    name.textContent = `${course.index}. ${course.name || "未命名课程"}`;
-    name.title = course.name || "";
-    const id = document.createElement("small");
-    id.textContent = `ID ${course.id ?? "—"}`;
-    meta.append(name, id);
-    label.append(check, meta);
-    wrapper.append(input, label);
-    elements.courseList.append(wrapper);
-  }
-  renderSelectionQueue();
-}
-
-function accountByIndex(index) {
-  return state.accounts.find((account) => String(account.index) === String(index));
-}
-
-function accountLabel(index) {
-  const account = accountByIndex(index);
-  return account?.name || account?.phone || account?.puid || `账号 ${index}`;
-}
-
-function updateCourseSelection(account, course, selected) {
-  const key = String(account);
-  const courseKey = String(course.index);
-  if (!state.selections[key]) state.selections[key] = {};
-  if (selected) {
-    state.selections[key][courseKey] = {
-      account: Number(account),
-      accountName: accountLabel(account),
-      course: courseKey,
-      courseName: course.name || `课程 ${courseKey}`,
-    };
-  } else {
-    delete state.selections[key][courseKey];
-    if (!Object.keys(state.selections[key]).length) delete state.selections[key];
-  }
-  renderSelectionQueue();
-}
-
-function selectedQueueJobs() {
-  return Object.values(state.selections)
-    .flatMap((courses) => Object.values(courses))
-    .sort((left, right) => left.account - right.account || Number(left.course) - Number(right.course));
-}
-
-function removeSelection(account, course = null) {
-  const key = String(account);
-  if (course === null) {
-    delete state.selections[key];
-  } else if (state.selections[key]) {
-    delete state.selections[key][String(course)];
-    if (!Object.keys(state.selections[key]).length) delete state.selections[key];
-  }
-  if (elements.accountSelect.value === key) renderCourses(state.courses);
-  else renderSelectionQueue();
-}
-
-function renderSelectionQueue() {
-  const jobs = selectedQueueJobs();
-  elements.selectionQueueCount.textContent = `${jobs.length} 个独立任务`;
-  elements.selectionQueue.replaceChildren();
-  if (!jobs.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state queue-empty";
-    empty.innerHTML = '<span aria-hidden="true">＋</span><p>在任意账号下勾选课程</p>';
-    elements.selectionQueue.append(empty);
-    elements.startJob.disabled = true;
-    return;
-  }
-
-  const grouped = Map.groupBy
-    ? Map.groupBy(jobs, (job) => String(job.account))
-    : jobs.reduce((map, job) => map.set(String(job.account), [...(map.get(String(job.account)) || []), job]), new Map());
-  for (const [account, accountJobs] of grouped) {
-    const group = document.createElement("section");
-    group.className = "selection-account";
-    const head = document.createElement("div");
-    head.className = "selection-account-head";
-    const title = document.createElement("strong");
-    title.textContent = `${accountLabel(account)} · ${accountJobs.length} 门`;
-    const removeAccount = document.createElement("button");
-    removeAccount.type = "button";
-    removeAccount.className = "selection-remove";
-    removeAccount.textContent = "移除账号";
-    removeAccount.addEventListener("click", () => removeSelection(account));
-    head.append(title, removeAccount);
-    const items = document.createElement("div");
-    items.className = "selection-items";
-    for (const job of accountJobs) {
-      const row = document.createElement("div");
-      row.className = "selection-item";
-      const name = document.createElement("span");
-      name.textContent = `${job.course}. ${job.courseName}`;
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "selection-remove";
-      remove.textContent = "移除";
-      remove.addEventListener("click", () => removeSelection(account, job.course));
-      row.append(name, remove);
-      items.append(row);
-    }
-    group.append(head, items);
-    elements.selectionQueue.append(group);
-  }
-  elements.startJob.disabled = false;
-}
-
-function selectAllCourses(selected) {
-  const account = elements.accountSelect.value;
-  $$(".course-card input", elements.courseList).forEach((input, index) => {
-    input.checked = selected;
-    const course = state.courses[index];
-    if (course) updateCourseSelection(account, course, selected);
-  });
-  renderCourses(state.courses);
-}
-
-function normalizeLines(lines) {
-  if (Array.isArray(lines)) {
-    return lines.map((line) => String(line && typeof line === "object" ? (line.text ?? "") : line));
-  }
-  if (typeof lines === "string") return lines.split(/\r?\n/);
-  return [];
-}
-
-function formatTime(value) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("zh-CN", { hour12: false });
-}
-
-function clampPercent(value) {
-  const number = Number(value);
-  return Number.isFinite(number) ? Math.min(100, Math.max(0, number)) : 0;
-}
-
-function calculatePercent(current, total, fallback = 0) {
-  const currentNumber = Number(current);
-  const totalNumber = Number(total);
-  if (Number.isFinite(totalNumber) && totalNumber > 0 && Number.isFinite(currentNumber)) {
-    return clampPercent((currentNumber / totalNumber) * 100);
-  }
-  return clampPercent(fallback);
-}
-
-function formatDuration(value) {
-  const seconds = Math.max(0, Math.floor(Number(value) || 0));
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
-}
-
-function normalizeProgressState(progress = state.progress) {
-  if (progress?.running === true) return "running";
-  const value = String(progress?.state || "").toLowerCase();
-  if (["completed", "complete", "finished", "success", "done"].includes(value)) return "completed";
-  if (["cancelled", "canceled"].includes(value)) return "cancelled";
-  if (["failed", "failure", "error", "interrupted"].includes(value)) return "failed";
-  return "idle";
-}
-
-function formatPosition(index, total, noun) {
-  const hasTotal = Number(total) > 0;
-  if (index === null || index === undefined) {
-    return hasTotal ? `共 ${total} ${noun}` : "进度范围未知";
-  }
-  return hasTotal ? `第 ${index} / ${total} ${noun}` : `第 ${index} ${noun}`;
-}
-
-function formatTaskValue(task) {
-  const current = task?.current;
-  const total = task?.total;
-  if (current === null || current === undefined) return "等待任务进度";
-  const isDuration = task?.unit === "seconds" || task?.type === "video";
-  const currentText = isDuration ? formatDuration(current) : String(current);
-  if (!hasKnownTotal(task)) return currentText;
-  const totalText = isDuration ? formatDuration(total) : String(total);
-  return `${currentText} / ${totalText}`;
-}
-
-function hasKnownTotal(item) {
-  return Number.isFinite(Number(item?.total)) && Number(item.total) > 0;
-}
-
-function formatPercent(value) {
-  if (!Number.isFinite(value)) return "—";
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
-}
-
-function updateProgressTrack(bar, percent, known, active, valueText) {
-  const track = bar.parentElement;
-  const safePercent = known ? clampPercent(percent) : 0;
-  bar.style.width = `${safePercent}%`;
-  track.classList.toggle("is-indeterminate", !known && active);
-  track.setAttribute("aria-valuenow", String(safePercent));
-  track.setAttribute("aria-valuetext", known ? valueText || `${formatPercent(safePercent)}%` : "进度范围未知");
-}
-
-function updateMetricRing(ring, percent, known) {
-  const safePercent = known ? clampPercent(percent) : 0;
-  ring.style.setProperty("--metric-value", `${safePercent * 3.6}deg`);
-  ring.classList.toggle("is-unknown", !known);
-}
-
-function formatTaskHint(task, known) {
-  if (!known) return "正在处理 · 总量暂不可用";
-  const current = Math.max(0, Number(task.current) || 0);
-  const total = Math.max(0, Number(task.total) || 0);
-  if (task.type === "video" || task.unit === "seconds") {
-    return `已播放 ${formatDuration(current)} · 剩余 ${formatDuration(Math.max(0, total - current))}`;
-  }
-  return `已处理 ${current} / ${total}`;
-}
-
-function progressForDisplay(progress) {
-  if (!progress || typeof progress !== "object") return progress;
-  const task = progress.task && typeof progress.task === "object" ? { ...progress.task } : {};
-  const isRunningVideo = normalizeProgressState(progress) === "running" && task.type === "video";
-  const updatedAt = Date.parse(progress.last_update || "");
-  const current = Number(task.current);
-  const total = Number(task.total);
-  if (isRunningVideo && Number.isFinite(updatedAt) && Number.isFinite(current) && Number.isFinite(total) && total > 0) {
-    // 平台只按心跳确认视频进度；心跳间按本机倍速做有上限的视觉插值。
-    const elapsed = Math.min(65, Math.max(0, (Date.now() - updatedAt) / 1000));
-    if (elapsed >= 0.5) {
-      task.current = Math.min(total, current + elapsed * state.videoSpeed);
-      task.percent = calculatePercent(task.current, total, task.percent);
-      task.estimated = true;
-    }
-  }
-  return { ...progress, task };
-}
-
-function isActiveManagedJob(job) {
-  return job?.running === true || ["queued", "starting", "running", "stopping"].includes(String(job?.state));
-}
-
-function syncTaskChrome() {
-  const managedRunning = state.jobs.some(isActiveManagedJob);
-  const externalRunning = !managedRunning && state.externalProgress?.running === true;
-  const running = managedRunning || externalRunning;
-  const progressState = externalRunning
-    ? normalizeProgressState(state.externalProgress)
-    : normalizeProgressState();
-  const failedJobs = state.jobs.filter((job) => ["failed", "interrupted"].includes(String(job.state))).length;
-  const completedJobs = state.jobs.filter((job) => String(job.state) === "completed").length;
-  const failed = !running && (failedJobs > 0 || progressState === "failed");
-  const completed = !running && !failed && progressState === "completed";
-
-  elements.jobDot.className = `status-dot ${
-    running ? "is-running" : failed ? "is-failed" : completed ? "is-online" : "is-idle"
-  }`;
-  elements.jobStatus.textContent = running ? "运行中" : failed ? "失败" : completed ? "已完成" : "空闲";
-  elements.jobBadge.className = `badge ${
-    running ? "badge-running" : failed ? "badge-failed" : completed ? "badge-running" : "badge-idle"
-  }`;
-  elements.jobBadge.textContent = managedRunning
-    ? `并发执行 · ${state.jobs.filter((job) => job.running).length} 运行 / ${state.jobs.filter((job) => job.state === "queued").length} 排队`
-    : externalRunning
-      ? "运行中 · 外部任务"
-      : failed
-        ? `${failedJobs || 1} 个任务失败`
-        : completed
-          ? `${completedJobs || 1} 个任务已完成`
-          : "等待任务";
-  elements.jobMeta.textContent = managedRunning
-    ? formatLimits(state.limits)
-    : externalRunning
-      ? `外部进程${state.externalProgress?.pid ? ` PID ${state.externalProgress.pid}` : ""} · ${formatTime(state.externalProgress?.last_update)}`
-      : failed
-        ? state.progress?.message || "任务异常结束"
-        : completed
-          ? `完成于 ${formatTime(state.progress?.last_update)}`
-          : "尚未启动";
-
-  elements.stopAllJobs.disabled = !managedRunning;
-  elements.stopAllJobs.title = managedRunning ? "停止全部运行中或排队任务" : "当前没有可停止的托管任务";
-  elements.progressExternalNotice.hidden = !externalRunning;
-}
-
-function formatLimits(limits = {}) {
-  const globalLimit = limits.max_jobs ?? limits.global ?? "—";
-  const accountLimit = limits.max_per_account ?? limits.per_account ?? "—";
-  return `全局并发 ${globalLimit} · 单账号 ${accountLimit}`;
-}
-
-function renderProgress(progress) {
-  state.progress = progress || { detected: false, running: false, state: "idle" };
-  const displayProgress = progressForDisplay(state.progress);
-  const detected = state.progress.detected === true;
-  const status = normalizeProgressState(state.progress);
-  const statusLabels = {
-    idle: detected ? "空闲" : "等待任务",
-    running: "运行中",
-    completed: "已完成",
-    failed: "失败",
-    cancelled: "已取消",
-  };
-  const task = displayProgress?.task || {};
-  const course = state.progress.course || {};
-  const chapter = state.progress.chapter || {};
-  const batch = state.progress.batch || {};
-  const taskKnown = hasKnownTotal(task) || (
-    task.percent !== null &&
-    task.percent !== undefined &&
-    Number.isFinite(Number(task.percent))
-  );
-  const percent = status === "completed"
-    ? 100
-    : calculatePercent(task.current, task.total, task.percent);
-  const chapterKnown = hasKnownTotal(chapter) && Number.isFinite(Number(chapter.index));
-  const chapterPercent = chapterKnown
-    ? calculatePercent(chapter.index, chapter.total)
-    : 0;
-  const batchKnown = hasKnownTotal(batch);
-  const batchPercent = batchKnown && batch.percent !== null && batch.percent !== undefined && Number.isFinite(Number(batch.percent))
-    ? clampPercent(batch.percent)
-    : calculatePercent(batch.current, batch.total);
-  const typeLabels = { video: "视频任务", document: "文档任务", question: "题目任务" };
-
-  elements.progressCard.dataset.state = status;
-  elements.progressStatus.className = `progress-status is-${status}`;
-  elements.progressStatus.textContent = statusLabels[status];
-  elements.progressMessage.textContent = state.progress.message || (
-    status === "running"
-      ? "任务正在执行"
-      : status === "completed"
-        ? "本批任务已经完成"
-        : status === "cancelled"
-          ? "任务已取消"
-        : status === "failed"
-          ? "任务执行失败，请查看日志"
-          : "暂无正在执行的任务"
-  );
-  elements.progressSource.textContent = detected
-    ? `${task.estimated ? "本机实时估算" : ["runtime", "runtime_status"].includes(state.progress.source) ? "实时状态" : state.progress.source === "log" ? "日志推断" : "任务状态"}${state.progress.pid ? ` · PID ${state.progress.pid}` : ""}`
-    : "尚未检测";
-  elements.progressUpdated.textContent = `${task.estimated ? "最近平台上报" : "最后更新"} ${formatTime(state.progress.last_update)}`;
-
-  elements.progressCourse.textContent = course.name || "—";
-  elements.progressCourse.title = course.name || "";
-  elements.progressCourseMeta.textContent = detected
-    ? formatPosition(course.index, Number(course.total) > 0 ? course.total : batch.total, "门")
-    : "等待课程信息";
-  elements.progressChapter.textContent = [chapter.label, chapter.name].filter(Boolean).join(" · ") || "—";
-  elements.progressChapter.title = [chapter.label, chapter.name].filter(Boolean).join(" · ");
-  elements.progressChapterMeta.textContent = detected
-    ? formatPosition(chapter.index, chapter.total, "章")
-    : "等待章节信息";
-  elements.progressTaskType.textContent = typeLabels[task.type] || "当前任务";
-  elements.progressLiveLabel.textContent = task.estimated ? "播放估算" : status === "running" ? "实时跟进" : "最终状态";
-  elements.progressTaskTitle.textContent = task.title || "—";
-  elements.progressTaskTitle.title = task.title || "";
-  elements.progressTaskValue.textContent = detected ? formatTaskValue(task) : "0 / 0";
-  elements.progressTaskHint.textContent = detected
-    ? formatTaskHint(task, hasKnownTotal(task))
-    : "等待进度数据";
-
-  elements.progressPercent.textContent = taskKnown || status === "completed" ? formatPercent(percent) : "—";
-  updateProgressTrack(
-    elements.progressBar,
-    percent,
-    taskKnown || status === "completed",
-    status === "running",
-    formatTaskValue(task),
-  );
-
-  elements.progressChapterPercent.textContent = chapterKnown ? `${formatPercent(chapterPercent)}%` : "—";
-  updateProgressTrack(
-    elements.progressChapterBar,
-    chapterPercent,
-    chapterKnown,
-    status === "running",
-    chapterKnown ? formatPosition(chapter.index, chapter.total, "章") : "",
-  );
-
-  elements.progressBatchPercent.textContent = batchKnown ? `${formatPercent(batchPercent)}%` : "—";
-  elements.progressBatchLabel.textContent = batchKnown
-    ? `第 ${batch.current ?? 0} / ${batch.total} 门课程`
-    : "批次范围暂不可用";
-  elements.progressBatchHint.textContent = batchKnown
-    ? `已完成 ${batch.completed ?? 0} 门${batch.failed ? ` · 失败 ${batch.failed} 门` : ""}`
-    : state.progress.source === "log"
-      ? "旧命令行任务只能推断当前课程"
-      : "等待结构化批次进度";
-  updateProgressTrack(
-    elements.progressBatchBar,
-    batchPercent,
-    batchKnown,
-    status === "running",
-    batchKnown ? `${batch.current ?? 0} / ${batch.total}` : "",
-  );
-  syncTaskChrome();
-}
-
-async function refreshExternalProgress(showError = false) {
-  try {
-    state.externalProgress = await api("/api/progress");
-    renderAggregateMetrics();
-    if (!state.jobs.some(isActiveManagedJob) && !state.selectedJobExplicit) {
-      renderProgress(state.externalProgress);
-    }
-  } catch (error) {
-    if (showError) toast(error.message, "error", "进度加载失败");
-  }
-}
-
-function normalizeManagedProgress(job) {
-  const progress = job?.progress && typeof job.progress === "object" ? { ...job.progress } : {};
-  progress.detected = true;
-  progress.running = job?.running === true;
-  progress.state = String(job?.state) === "cancelled"
-    ? "cancelled"
-    : progress.state || job?.state || (job?.running ? "running" : "idle");
-  progress.source = "managed_jobs";
-  progress.pid = progress.pid ?? job?.pid ?? null;
-  progress.last_update = progress.last_update || job?.finished_at || job?.started_at || null;
-  progress.message = progress.message || managedStateLabel(job?.state);
-  progress.selection = progress.selection || String(job?.course ?? "");
-  progress.course = progress.course || {
-    name: job?.course_name || `课程 ${job?.course ?? "—"}`,
-    index: 1,
-    total: 1,
-  };
-  progress.chapter = progress.chapter || { label: null, name: null, index: 0, total: 0 };
-  progress.task = progress.task || { type: null, title: null, current: 0, total: 0, percent: 0, unit: null };
-  progress.batch = progress.batch || {
-    current: job?.state === "completed" ? 1 : 0,
-    total: 1,
-    completed: job?.state === "completed" ? 1 : 0,
-    failed: ["failed", "interrupted", "cancelled"].includes(String(job?.state)) ? 1 : 0,
-    percent: job?.state === "completed" ? 100 : 0,
-  };
-  progress.counters = progress.counters || { videos: 0, documents: 0, questions: 0 };
-  return progress;
-}
-
-function managedStateLabel(value) {
-  const labels = {
-    queued: "排队中",
-    starting: "启动中",
-    running: "运行中",
-    stopping: "停止中",
-    completed: "已完成",
-    failed: "失败",
-    interrupted: "已中断",
-    cancelled: "已取消",
-  };
-  return labels[String(value)] || String(value || "等待中");
-}
-
-function managedJobPercent(job) {
-  if (String(job.state) === "completed") return 100;
-  const progress = progressForDisplay(normalizeManagedProgress(job));
-  if (hasKnownTotal(progress.task)) return calculatePercent(progress.task.current, progress.task.total, progress.task.percent);
-  if (hasKnownTotal(progress.batch)) return calculatePercent(progress.batch.current, progress.batch.total, progress.batch.percent);
-  return clampPercent(progress.task?.percent ?? progress.batch?.percent ?? 0);
-}
-
-function renderAggregateMetrics() {
-  const jobs = state.jobs;
-  const active = jobs.filter(isActiveManagedJob);
-  const running = jobs.filter((job) => ["starting", "running", "stopping"].includes(String(job.state))).length;
-  const queued = jobs.filter((job) => String(job.state) === "queued").length;
-  const activeAccounts = new Set(active.map((job) => String(job.account))).size;
-  const completed = jobs.filter((job) => String(job.state) === "completed").length;
-  const failed = jobs.filter((job) => ["failed", "cancelled", "interrupted"].includes(String(job.state))).length;
-  const globalLimit = Number(state.limits.max_jobs) || 0;
-  const externalOnly = !active.length && state.externalProgress?.running === true;
-  const runningDisplay = running + (externalOnly ? 1 : 0);
-  const totalDisplay = jobs.length + (externalOnly && !jobs.length ? 1 : 0);
-  const counters = jobs.reduce(
-    (sum, job) => {
-      const item = job.progress?.counters || {};
-      sum.videos += Number(item.videos) || 0;
-      sum.documents += Number(item.documents) || 0;
-      sum.questions += Number(item.questions) || 0;
-      return sum;
-    },
-    { videos: 0, documents: 0, questions: 0 },
-  );
-  if (externalOnly) {
-    const externalCounters = state.externalProgress?.counters || {};
-    counters.videos += Number(externalCounters.videos) || 0;
-    counters.documents += Number(externalCounters.documents) || 0;
-    counters.questions += Number(externalCounters.questions) || 0;
-  }
-
-  elements.metricTaskValue.textContent = String(runningDisplay);
-  elements.metricTaskMeta.textContent = globalLimit ? `全局上限 ${globalLimit}` : externalOnly ? "外部 CLI 正在运行" : "并发限制加载中";
-  const runningPercent = globalLimit ? calculatePercent(runningDisplay, globalLimit) : 0;
-  elements.metricTaskRingValue.textContent = globalLimit ? `${Math.round(runningPercent)}%` : "—";
-  updateMetricRing(elements.metricTaskRing, runningPercent, globalLimit > 0);
-
-  elements.metricChapterValue.textContent = String(activeAccounts);
-  elements.metricChapterMeta.textContent = activeAccounts ? `${activeAccounts} 个账号存在活动任务` : "暂无账号执行任务";
-  const accountTotal = state.accounts.length;
-  const accountPercent = accountTotal ? calculatePercent(activeAccounts, accountTotal) : 0;
-  elements.metricChapterRingValue.textContent = accountTotal ? `${Math.round(accountPercent)}%` : "—";
-  updateMetricRing(elements.metricChapterRing, accountPercent, accountTotal > 0);
-
-  elements.metricBatchValue.textContent = String(queued);
-  elements.metricBatchMeta.textContent = queued ? `${queued} 个任务等待调度` : "没有排队任务";
-  const activeTotal = running + queued;
-  const queuePercent = activeTotal ? calculatePercent(queued, activeTotal) : 0;
-  elements.metricBatchRingValue.textContent = activeTotal ? `${Math.round(queuePercent)}%` : "—";
-  updateMetricRing(elements.metricBatchRing, queuePercent, activeTotal > 0);
-
-  elements.metricProcessedValue.textContent = String(totalDisplay);
-  elements.progressVideos.textContent = String(counters.videos);
-  elements.progressDocuments.textContent = String(counters.documents);
-  elements.progressQuestions.textContent = String(counters.questions);
-  elements.metricProcessedValue.title = `完成 ${completed} · 失败/取消 ${failed}`;
-}
-
-function renderManagedJobs() {
-  renderAggregateMetrics();
-  const jobs = state.jobs;
-  const running = jobs.filter((job) => job.running).length;
-  const queued = jobs.filter((job) => String(job.state) === "queued").length;
-  const completed = jobs.filter((job) => String(job.state) === "completed").length;
-  const failed = jobs.filter((job) => ["failed", "interrupted"].includes(String(job.state))).length;
-  const cancelled = jobs.filter((job) => String(job.state) === "cancelled").length;
-  elements.managedJobsSummary.textContent = jobs.length
-    ? `${jobs.length} 个任务 · ${running} 运行 · ${queued} 排队 · ${completed} 完成${failed ? ` · ${failed} 失败` : ""}${cancelled ? ` · ${cancelled} 取消` : ""}`
-    : "暂无托管任务";
-  elements.concurrencyLimits.textContent = formatLimits(state.limits);
-  elements.queueLimitHint.textContent = state.launchFeedback || `${formatLimits(state.limits)}，超出后自动排队`;
-  updateJobFilterOptions();
-  const scrollTop = elements.managedJobList.scrollTop;
-  const focusedJobId = document.activeElement?.closest?.("[data-job-id]")?.dataset.jobId || null;
-  const focusedAction = document.activeElement?.classList?.contains("managed-job-stop") ? "managed-job-stop" : "managed-job-details";
-  const { visible, totalMatched, hiddenHistory } = visibleManagedJobs();
-  elements.jobVisibleCount.textContent = `显示 ${visible.length} / ${totalMatched} 项`;
-  elements.jobShowMore.hidden = hiddenHistory <= 0;
-  elements.jobShowMore.textContent = hiddenHistory > 0 ? `显示更多历史任务（还有 ${hiddenHistory} 项）` : "显示更多历史任务";
-  elements.managedJobList.replaceChildren();
-
-  if (!visible.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state compact-empty";
-    empty.innerHTML = `<span aria-hidden="true">◇</span><p>${jobs.length ? "没有符合当前筛选的任务" : "启动任务后将在这里显示独立进度"}</p>`;
-    elements.managedJobList.append(empty);
-    syncTaskChrome();
-    return;
-  }
-
-  for (const job of visible) {
-    const card = document.createElement("article");
-    card.className = `managed-job-card${String(job.job_id) === String(state.selectedJobId) ? " is-selected" : ""}`;
-    card.dataset.jobId = String(job.job_id);
-
-    const head = document.createElement("div");
-    head.className = "managed-job-head";
-    const identity = document.createElement("div");
-    identity.className = "managed-job-identity";
-    const account = document.createElement("small");
-    account.textContent = job.account_name || `账号 ${job.account}`;
-    const title = document.createElement("strong");
-    title.textContent = job.course_name || `课程 ${job.course}`;
-    identity.append(account, title);
-    const badge = document.createElement("span");
-    badge.className = `job-state is-${String(job.state || "idle")}`;
-    badge.textContent = managedStateLabel(job.state);
-    head.append(identity, badge);
-
-    const meta = document.createElement("div");
-    meta.className = "managed-job-meta";
-    const process = document.createElement("code");
-    process.textContent = job.pid ? `PID ${job.pid}` : `任务 ${String(job.job_id).slice(0, 8)}`;
-    meta.append(process);
-    if (Number(job.queue_position) > 0) {
-      const position = document.createElement("code");
-      position.textContent = `排队 #${job.queue_position}`;
-      meta.append(position);
-    }
-    const progress = progressForDisplay(normalizeManagedProgress(job));
-    const chapter = document.createElement("div");
-    chapter.className = "managed-job-line";
-    chapter.innerHTML = "<span>章节</span><strong></strong>";
-    $("strong", chapter).textContent = [progress.chapter?.label, progress.chapter?.name].filter(Boolean).join(" · ") || (job.state === "queued" ? "等待调度" : "尚未进入章节");
-    const task = document.createElement("div");
-    task.className = "managed-job-line";
-    task.innerHTML = "<span>任务</span><strong></strong>";
-    $("strong", task).textContent = progress.task?.title || progress.message || managedStateLabel(job.state);
-    const percent = managedJobPercent(job);
-    const track = document.createElement("div");
-    track.className = "progress-track managed-job-track";
-    const fill = document.createElement("span");
-    fill.style.width = `${percent}%`;
-    track.append(fill);
-    const caption = document.createElement("div");
-    caption.className = "managed-job-progress-caption";
-    const message = document.createElement("span");
-    message.textContent = formatTaskValue(progress.task);
-    const value = document.createElement("strong");
-    value.textContent = `${formatPercent(percent)}%`;
-    caption.append(message, value);
-    const actions = document.createElement("div");
-    actions.className = "managed-job-card-actions";
-    const details = document.createElement("button");
-    details.type = "button";
-    details.className = "managed-job-details button button-secondary";
-    details.textContent = "查看详情";
-    details.addEventListener("click", () => selectManagedJob(job.job_id));
-    const stop = document.createElement("button");
-    stop.type = "button";
-    stop.className = "managed-job-stop";
-    stop.textContent = job.state === "queued" ? "取消排队" : "停止";
-    stop.disabled = !["queued", "starting", "running"].includes(String(job.state));
-    stop.addEventListener("click", () => void stopManagedJob(job.job_id, stop));
-    actions.append(details, stop);
-    card.append(head, meta, chapter, task, track, caption, actions);
-    elements.managedJobList.append(card);
-  }
-  elements.managedJobList.scrollTop = scrollTop;
-  if (focusedJobId) $(`[data-job-id="${focusedJobId}"] .${focusedAction}`, elements.managedJobList)?.focus({ preventScroll: true });
-  syncTaskChrome();
-}
-
-function updateJobFilterOptions() {
-  const accounts = new Map();
-  for (const job of state.jobs) accounts.set(String(job.account), job.account_name || `账号 ${job.account}`);
-  const signature = JSON.stringify([...accounts]);
-  if (elements.jobFilterAccount.dataset.signature !== signature) {
-    elements.jobFilterAccount.replaceChildren(new Option("全部账号", "all"));
-    for (const [value, label] of accounts) elements.jobFilterAccount.append(new Option(label, value));
-    elements.jobFilterAccount.dataset.signature = signature;
-  }
-  if (!accounts.has(state.jobView.account)) state.jobView.account = "all";
-  elements.jobFilterAccount.value = state.jobView.account;
-  if (elements.jobFilterState.options.length === 1) {
-    for (const [value, label] of Object.entries({ queued:"排队中", starting:"启动中", running:"运行中", stopping:"停止中", completed:"已完成", failed:"失败", cancelled:"已取消" })) {
-      elements.jobFilterState.append(new Option(label, value));
-    }
-  }
-  elements.jobFilterState.value = state.jobView.status;
-}
-
-function visibleManagedJobs() {
-  const activeOrder = { running: 0, starting: 1, queued: 2, stopping: 3 };
-  const query = state.jobView.query.trim().toLowerCase();
-  const matched = state.jobs.filter((job) => {
-    const active = isActiveManagedJob(job);
-    if (state.jobView.scope === "active" && !active) return false;
-    if (state.jobView.scope === "history" && active) return false;
-    if (state.jobView.account !== "all" && String(job.account) !== state.jobView.account) return false;
-    if (state.jobView.status !== "all" && String(job.state) !== state.jobView.status) return false;
-    return !query || [job.account_name, job.course_name, job.course, job.job_id].some((value) => String(value || "").toLowerCase().includes(query));
-  });
-  matched.sort((left, right) => {
-    const leftActive = isActiveManagedJob(left), rightActive = isActiveManagedJob(right);
-    if (leftActive !== rightActive) return leftActive ? -1 : 1;
-    if (leftActive) {
-      const rank = (activeOrder[left.state] ?? 9) - (activeOrder[right.state] ?? 9);
-      if (rank) return rank;
-      if (left.state === "queued") return (left.queue_position || 9999) - (right.queue_position || 9999);
-    }
-    return String(right.finished_at || right.started_at || "").localeCompare(String(left.finished_at || left.started_at || ""));
-  });
-  const active = matched.filter(isActiveManagedJob);
-  const history = matched.filter((job) => !isActiveManagedJob(job));
-  const visibleHistory = history.slice(0, state.jobView.terminalLimit);
-  return { visible: state.jobView.scope === "active" ? active : [...active, ...visibleHistory], totalMatched: matched.length, hiddenHistory: history.length - visibleHistory.length };
-}
-
-function selectManagedJob(jobId) {
-  state.selectedJobId = String(jobId);
-  state.selectedJobExplicit = true;
-  const job = state.jobs.find((item) => String(item.job_id) === state.selectedJobId);
-  if (job) {
-    renderProgress(normalizeManagedProgress(job));
-    elements.selectedTaskHeading.textContent = "选中任务详情";
-    elements.selectedTaskContext.textContent = `${job.account_name || `账号 ${job.account}`} · ${job.course_name || job.course}`;
-  }
-  elements.showExternalProgress.hidden = !(state.externalProgress?.running === true);
-  renderManagedJobs();
-  void refreshSelectedJobDetails(false);
-}
-
-function showExternalProgress() {
-  state.selectedJobId = null;
-  state.selectedJobExplicit = false;
-  state.detailRequestSequence += 1;
-  elements.selectedTaskHeading.textContent = "外部 CLI 任务";
-  elements.selectedTaskContext.textContent = "当前未托管的命令行任务进度";
-  elements.showExternalProgress.hidden = true;
-  if (state.externalProgress) renderProgress(state.externalProgress);
-  renderManagedJobs();
-  renderJobLog({}, { lines: [] });
-}
-
-function renderJobLog(detail = {}, logPayload = {}) {
-  const command = detail.command || logPayload.command;
-  elements.jobCommand.textContent = Array.isArray(command) ? command.join(" ") : command || "—";
-  const lines = normalizeLines(logPayload.lines ?? logPayload.logs ?? detail.lines ?? logPayload);
-  const signature = `${state.selectedJobId || "external"}:${lines.length}:${lines.at(-1) || ""}`;
-  if (signature === state.logSignature) return;
-  const nearBottom = elements.jobLog.scrollHeight - elements.jobLog.scrollTop - elements.jobLog.clientHeight < 80;
-  $("code", elements.jobLog).textContent = lines.length ? lines.join("\n") : "等待任务输出…";
-  elements.logLineCount.textContent = `${lines.length} 行`;
-  state.logSignature = signature;
-  if (nearBottom || detail.running) elements.jobLog.scrollTop = elements.jobLog.scrollHeight;
-}
-
-async function refreshSelectedJobDetails(showError = false) {
-  if (!state.selectedJobId) {
-    elements.jobCommand.textContent = "—";
-    renderJobLog({}, { lines: [] });
-    return;
-  }
-  const requestedJobId = String(state.selectedJobId);
-  if (state.detailInFlight.has(requestedJobId)) return;
-  state.detailInFlight.add(requestedJobId);
-  const requestSequence = ++state.detailRequestSequence;
-  const id = encodeURIComponent(requestedJobId);
-  const logState = state.jobLogs[requestedJobId] || { after: 0, lines: [] };
-  state.jobLogs[requestedJobId] = logState;
-  try {
-    const isCurrent = () => state.selectedJobId === requestedJobId && requestSequence === state.detailRequestSequence;
-    const detailRequest = api(`/api/jobs/${id}`, { timeoutMs: 5000 }).then((payload) => {
-      if (!isCurrent()) return;
-      const detail = payload?.job || payload || {};
-      state.jobDetails[requestedJobId] = detail;
-      renderJobLog(detail, { lines: logState.lines });
-      if (detail.progress) renderProgress(normalizeManagedProgress(detail));
-    });
-    const logRequest = api(`/api/jobs/${id}/logs?after=${logState.after}&limit=1000`, { timeoutMs: 5000 }).then((logs) => {
-      if (!isCurrent()) return;
-      if (logs?.truncated) logState.lines = [];
-      const additions = normalizeLines(logs?.lines);
-      if (additions.length) logState.lines.push(...additions);
-      if (logState.lines.length > 2000) logState.lines.splice(0, logState.lines.length - 2000);
-      if (Number.isFinite(Number(logs?.next_seq))) logState.after = Number(logs.next_seq);
-      renderJobLog(state.jobDetails[requestedJobId] || {}, { lines: logState.lines });
-    });
-    const results = await Promise.allSettled([detailRequest, logRequest]);
-    if (showError && results.every((result) => result.status === "rejected")) {
-      const error = results[0].reason;
-      toast(error?.message || "任务详情请求失败", "error", "任务详情加载失败");
-    }
-  } finally {
-    state.detailInFlight.delete(requestedJobId);
-  }
-}
-
-async function refreshJobs(showError = false, force = false) {
-  if (state.jobsPolling) {
-    if (force) state.jobsRefreshPending = true;
-    return;
-  }
-  state.jobsPolling = true;
-  try {
-    const payload = (await api("/api/jobs", { timeoutMs: 5000 })) || {};
-    state.jobs = Array.isArray(payload.jobs) ? payload.jobs : [];
-    state.jobsSummary = payload.summary || {};
-    state.limits = payload.limits || {};
-    if (state.selectedJobId && !state.jobs.some((job) => String(job.job_id) === String(state.selectedJobId))) {
-      state.selectedJobId = null;
-      state.selectedJobExplicit = false;
-    }
-    const activeJobs = state.jobs.filter(isActiveManagedJob);
-    const selected = state.jobs.find((job) => String(job.job_id) === String(state.selectedJobId));
-    if (selected && !state.selectedJobExplicit && !isActiveManagedJob(selected)) {
-      state.selectedJobId = null;
-    }
-    if (!state.selectedJobId && activeJobs.length) {
-      const preferred = activeJobs.find((job) => job.running) || activeJobs[0];
-      state.selectedJobId = String(preferred.job_id);
-      state.selectedJobExplicit = false;
-    }
-    renderManagedJobs();
-    if (!activeJobs.length) void refreshExternalProgress(false);
-    if (state.selectedJobId) {
-      const current = state.jobs.find((job) => String(job.job_id) === String(state.selectedJobId));
-      if (current) {
-        renderProgress(normalizeManagedProgress(current));
-        elements.selectedTaskContext.textContent = `${current.account_name || `账号 ${current.account}`} · ${current.course_name || current.course}`;
+async function submitPassword(button) {
+  const login = state.login;
+  const password = $("#login-password").value;
+  const remember = $("#login-remember").checked;
+  $("#login-error").textContent = "";
+  if (!password) return ($("#login-error").textContent = "请输入密码");
+  await withBusy(button, async () => {
+    try {
+      if (login.mode === "relogin") {
+        await api("/api/auth/relogin", { method: "POST", body: { puid: login.puid, password, remember_password: remember }, timeoutMs: 45000 });
+      } else {
+        const phone = $("#login-phone").value.trim();
+        if (!phone) return ($("#login-error").textContent = "请输入手机号");
+        await api("/api/auth/password", { method: "POST", body: { phone, password, remember_password: remember }, timeoutMs: 45000 });
       }
-      void refreshSelectedJobDetails(false);
-    } else if (!activeJobs.length) {
-      elements.selectedTaskHeading.textContent = "外部 CLI 任务";
-      elements.selectedTaskContext.textContent = "没有活动托管任务时自动显示外部任务";
+      loginSucceeded();
+    } catch (error) {
+      $("#login-error").textContent = error.message;
     }
-  } catch (error) {
-    if (showError) toast(error.message, "error", "任务列表加载失败");
-  } finally {
-    state.jobsPolling = false;
-    if (state.jobsRefreshPending) {
-      state.jobsRefreshPending = false;
-      void refreshJobs(showError, false);
-    }
-  }
-}
-
-function setJobScope(scope, render = true) {
-  state.jobView.scope = ["active", "all", "history"].includes(scope) ? scope : "active";
-  state.jobView.terminalLimit = 12;
-  $$('[data-job-scope]').forEach((item) => {
-    const active = item.dataset.jobScope === state.jobView.scope;
-    item.classList.toggle("is-active", active);
-    item.setAttribute("aria-selected", String(active));
   });
-  if (render) renderManagedJobs();
 }
 
-async function startJob() {
-  const jobs = selectedQueueJobs();
-  if (!jobs.length) {
-    toast("请至少在一个账号下勾选一门课程。", "error", "无法启动");
-    return;
+async function loginSucceeded(account) {
+  stopQr();
+  $("#login-dialog").close();
+  toast(account?.name ? `${account.name} 登录成功` : "登录成功", "success", "账号已保存");
+  const puid = state.login.puid || account?.puid;
+  if (puid) {
+    state.courses.delete(String(puid));
+    state.accountPuid = String(puid);
   }
-  setBusy(elements.startJob, true, "正在加入队列…");
+  await loadAccounts();
+}
+
+async function startQr() {
+  stopQr();
+  const generation = ++state.login.generation;
+  $("#qr-image").hidden = true;
+  $("#qr-placeholder").hidden = false;
+  $("#qr-placeholder").textContent = "正在生成二维码…";
+  $("#qr-status").textContent = "使用学习通 App 扫码";
   try {
-    const result = await api("/api/jobs/start", {
-      method: "POST",
-      body: {
-        jobs: jobs.map((job) => ({
-          account: job.account,
-          course: job.course,
-          course_name: job.courseName,
-        })),
-      },
-    });
-    const accepted = Array.isArray(result?.accepted) ? result.accepted : [];
-    const rejected = Array.isArray(result?.rejected) ? result.rejected : [];
-    for (const job of accepted) {
-      const account = String(job.account);
-      if (!state.selections[account]) continue;
-      delete state.selections[account][String(job.course)];
-      if (!Object.keys(state.selections[account]).length) delete state.selections[account];
+    const flow = await api("/api/auth/qr", { method: "POST", body: {}, timeoutMs: 30000 });
+    if (generation !== state.login.generation) {
+      api(`/api/auth/qr/${flow.auth_id}/cancel`, { method: "POST" }).catch(() => {});
+      return;
     }
-    renderCourses(state.courses);
-    if (accepted.length) {
-      toast(`${accepted.length} 个独立任务已加入并发队列。`, "success", "启动成功");
-      const running = accepted.filter((job) => ["starting", "running"].includes(String(job.state))).length;
-      const queued = accepted.filter((job) => String(job.state) === "queued").length;
-      state.launchFeedback = `本批已接收 ${accepted.length} 个任务 · ${running} 个启动 · ${queued} 个排队`;
-      const preferred = accepted.find((job) => ["starting", "running"].includes(String(job.state))) || accepted[0];
-      state.selectedJobId = preferred?.job_id ? String(preferred.job_id) : null;
-      state.selectedJobExplicit = false;
-      setJobScope("all", false);
-    }
-    if (rejected.length) {
-      const detail = rejected.slice(0, 3).map((item) => item.message || item.code).join("；");
-      toast(`${rejected.length} 个任务未加入：${detail}`, "error", "部分任务被拒绝");
-    }
-    await refreshJobs(true, true);
-    renderManagedJobs();
-    if (accepted.length) {
-      $(".managed-jobs-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    state.login.flowId = flow.auth_id;
+    renderQr(flow);
+    schedulePoll(generation, flow.poll_after_ms);
   } catch (error) {
-    toast(error.message, "error", "启动失败");
-  } finally {
-    setBusy(elements.startJob, false);
-    renderSelectionQueue();
+    $("#qr-placeholder").textContent = error.message;
   }
 }
 
-async function stopManagedJob(jobId, button) {
-  setBusy(button, true, "停止中…");
-  try {
-    await api(`/api/jobs/${encodeURIComponent(jobId)}/stop`, { method: "POST" });
-    toast("已发送单任务停止请求。", "success", "停止中");
-    await refreshJobs(true, true);
-  } catch (error) {
-    toast(error.message, "error", "停止失败");
-  } finally {
-    setBusy(button, false);
+function renderQr(flow) {
+  if (flow.image_url) {
+    const image = $("#qr-image");
+    if (image.dataset.flow !== flow.auth_id) {
+      image.src = flow.image_url;
+      image.dataset.flow = flow.auth_id;
+    }
+    image.hidden = false;
+    $("#qr-placeholder").hidden = true;
+  }
+  const texts = {
+    waiting: "使用学习通 App 扫码",
+    scanned: `已扫码${flow.nickname ? `（${flow.nickname}）` : ""}，请在手机上确认`,
+    succeeded: "登录成功",
+  };
+  $("#qr-status").textContent = texts[flow.state] || flow.message || "";
+  if (["failed", "expired", "cancelled"].includes(flow.state)) {
+    $("#qr-image").hidden = true;
+    $("#qr-placeholder").hidden = false;
+    $("#qr-placeholder").innerHTML = `${escapeHtml(flow.message || "二维码已失效")}<br /><button class="btn sm" type="button" data-action="qr-refresh" style="margin-top:10px">刷新二维码</button>`;
   }
 }
 
-async function stopAllJobs() {
-  setBusy(elements.stopAllJobs, true, "停止中…");
-  try {
-    await api("/api/jobs/stop-all", { method: "POST" });
-    toast("已向全部运行中和排队任务发送停止请求。", "success", "停止全部");
-    await refreshJobs(true, true);
-  } catch (error) {
-    toast(error.message, "error", "停止全部失败");
-  } finally {
-    setBusy(elements.stopAllJobs, false);
-    syncTaskChrome();
+function schedulePoll(generation, delay = 1000) {
+  state.login.timer = setTimeout(async () => {
+    if (generation !== state.login.generation || !state.login.flowId) return;
+    try {
+      const flow = await api(`/api/auth/qr/${state.login.flowId}`, { timeoutMs: 15000 });
+      if (generation !== state.login.generation) return;
+      renderQr(flow);
+      if (flow.state === "succeeded") {
+        state.login.flowId = null;
+        return loginSucceeded(flow.account);
+      }
+      if (["failed", "expired", "cancelled"].includes(flow.state)) {
+        state.login.flowId = null;
+        return;
+      }
+      schedulePoll(generation, flow.poll_after_ms);
+    } catch {
+      schedulePoll(generation, 2500);
+    }
+  }, Math.max(500, Number(delay) || 1000));
+}
+
+function stopQr() {
+  state.login.generation++;
+  clearTimeout(state.login.timer);
+  if (state.login.flowId) {
+    api(`/api/auth/qr/${state.login.flowId}/cancel`, { method: "POST" }).catch(() => {});
+    state.login.flowId = null;
   }
 }
 
-function deepClone(value) {
-  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+async function relogin(puid, button) {
+  const account = accountByPuid(puid);
+  if (!account?.has_password) return openLogin("relogin", puid);
+  await withBusy(button, async () => {
+    try {
+      await api("/api/auth/relogin", { method: "POST", body: { puid }, timeoutMs: 45000 });
+      state.courses.delete(String(puid));
+      toast(`${account.name} 已重新登录`, "success");
+      await loadAccounts();
+    } catch (error) {
+      if (["invalid_credentials", "password_required"].includes(error.code)) openLogin("relogin", puid);
+      toast(error.message, "error", "重新登录失败");
+    }
+  });
+}
+
+/* ====================================================================== 设置 */
+
+const SEARCHERS = {
+  jsonFileSearcher: { label: "JSON 本地题库", fields: [f("file_path", "题库文件", "text", "questions.json")] },
+  sqliteSearcher: {
+    label: "SQLite 本地题库",
+    fields: [f("file_path", "数据库文件", "text", "questions.db"), f("table", "数据表", "text", "question"), f("req_field", "题目字段", "text", "question"), f("rsp_field", "答案字段", "text", "answer")],
+  },
+  restApiSearcher: { label: "REST API", fields: restFields(true) },
+  JsonApiSearcher: { label: "JSON API", fields: restFields(false) },
+  enncySearcher: { label: "Enncy 题库", fields: [f("token", "Token", "password")] },
+  cxSearcher: { label: "网课小工具（Go题）", fields: [f("token", "Token", "password")] },
+  TiKuHaiSearcher: { label: "题库海", fields: [f("token", "Token", "password")] },
+  LyCk6Searcher: { label: "冷月题库", fields: [f("token", "Token", "password"), f("gpt", "GPT 模式", "number", 0)] },
+  MukeSearcher: { label: "Muke 题库", fields: [] },
+  LemonSearcher: { label: "柠檬题库", fields: [f("token", "Token", "password")] },
+  OpenAISearcher: {
+    label: "OpenAI 兼容模型",
+    fields: [
+      f("base_url", "API 地址", "url", "https://api.openai.com/v1/", true),
+      f("api_key", "API Key", "password", "", true),
+      f("model", "模型", "text", "gpt-4o-mini"),
+      f("concurrency", "并发请求数", "number", 4),
+      f("system_prompt", "系统提示词", "textarea", "你是一位乐于回答问题的专家，对于用户提出的每一道问题，你只需要给出答案，不要输出任何其他的内容。\n对于判断题，只需回复对/错。", true),
+      f("prompt", "提问模板", "textarea", "请回答下这个{type}：\n{value}\n{options}", true),
+    ],
+  },
+};
+
+function f(name, label, kind = "text", defaultValue = "", wide = false) {
+  return { name, label, kind, defaultValue, wide };
+}
+
+function restFields(withMethod) {
+  return [
+    f("url", "接口地址", "url", "", true),
+    ...(withMethod ? [f("method", "请求方法", "method", "POST")] : []),
+    f("q_field", "题目字段", "text", "question"),
+    f("o_field", "选项字段", "text", ""),
+    f("a_field", "答案 JSONPath", "text", "$.data", true),
+    f("headers", "请求头（JSON）", "json", {}, true),
+    f("ext_params", "附加参数（JSON）", "json", {}, true),
+  ];
+}
+
+function searcherKey(type) {
+  // 配置中类型名首字母大小写不敏感（后端会统一首字母大写）
+  return Object.keys(SEARCHERS).find((key) => key.toLowerCase() === String(type || "").toLowerCase()) || null;
 }
 
 function getPath(object, path) {
-  return path.split(".").reduce((current, part) => current?.[part], object);
+  return path.split(".").reduce((value, key) => (value == null ? undefined : value[key]), object);
 }
 
 function setPath(object, path, value) {
-  const parts = path.split(".");
+  const keys = path.split(".");
   let current = object;
-  for (const part of parts.slice(0, -1)) {
-    if (!current[part] || typeof current[part] !== "object" || Array.isArray(current[part])) {
-      current[part] = {};
-    }
-    current = current[part];
+  for (const key of keys.slice(0, -1)) {
+    if (!current[key] || typeof current[key] !== "object" || Array.isArray(current[key])) current[key] = {};
+    current = current[key];
   }
-  current[parts.at(-1)] = value;
+  current[keys.at(-1)] = value;
 }
 
-function populateConfig(config) {
-  $$('[data-config]', elements.configForm).forEach((control) => {
-    const value = getPath(config, control.dataset.config);
-    if (control.type === "checkbox") {
-      control.checked = value === true;
-    } else {
-      control.value = value === null || value === undefined
-        ? (control.dataset.default ?? "")
-        : String(value);
+async function loadConfig({ notify = false, button } = {}) {
+  await withBusy(button, async () => {
+    try {
+      state.config = (await api("/api/config")) || {};
+    } catch (error) {
+      toast(error.message, "error", "读取配置失败");
+      return;
     }
+    $$("[data-config]").forEach((control) => {
+      const value = getPath(state.config, control.dataset.config);
+      if (control.type === "checkbox") control.checked = value === true;
+      else control.value = value === null || value === undefined ? control.dataset.default ?? "" : String(value);
+    });
+    $("#searcher-list").replaceChildren();
+    (Array.isArray(state.config.searchers) ? state.config.searchers : []).forEach(addSearcher);
+    updateSearcherEmpty();
+    state.configDirty = false;
+    if (notify) toast("已重新读取 config.yml", "success");
   });
-  renderSearchers(Array.isArray(config.searchers) ? config.searchers : []);
 }
 
-function parseControlValue(control) {
+function controlValue(control) {
   if (control.type === "checkbox") return control.checked;
   const raw = control.value.trim();
-  if (raw === "" && control.dataset.default !== undefined) return Number(control.dataset.default);
-  if (raw === "" && control.dataset.nullable === "true") return null;
-  if (control.type === "number") return raw === "" ? 0 : Number(raw);
-  return raw;
-}
-
-async function loadConfig(showToast = false) {
-  const button = $("#reload-config");
-  setBusy(button, true);
-  try {
-    state.config = (await api("/api/config")) || {};
-    populateConfig(state.config);
-    if (showToast) toast("已从磁盘重新加载配置。", "success", "加载完成");
-  } catch (error) {
-    toast(error.message, "error", "配置加载失败");
-  } finally {
-    setBusy(button, false);
+  switch (control.dataset.kind) {
+    case "int":
+      if (raw === "") return control.dataset.default !== undefined ? Number(control.dataset.default) : undefined;
+      if (!/^-?\d+$/.test(raw)) throw new Error(`${control.closest(".field")?.querySelector("span")?.textContent || "数值"} 必须是整数`);
+      return Number(raw);
+    case "int-null":
+      if (raw === "") return null;
+      if (!/^\d+$/.test(raw)) throw new Error("命令行界面高度必须是正整数或留空");
+      return Number(raw);
+    case "float":
+      if (raw === "" || !Number.isFinite(Number(raw))) throw new Error(`${control.closest(".field")?.querySelector("span")?.textContent || "数值"} 必须是数字`);
+      return Number(raw);
+    case "proxy":
+      return raw === "" ? null : raw;
+    default:
+      return raw;
   }
 }
 
-async function saveConfig() {
-  if (state.config === null) {
-    toast("配置尚未加载，请稍后重试。", "error", "无法保存");
-    return;
-  }
-  if (!elements.configForm.reportValidity()) return;
-  const button = $("#save-config");
-  setBusy(button, true, "保存中…");
+async function saveConfig(button) {
+  if (!state.config) return;
+  let next;
   try {
-    const config = deepClone(state.config);
-    $$('[data-config]', elements.configForm).forEach((control) => {
-      setPath(config, control.dataset.config, parseControlValue(control));
+    next = JSON.parse(JSON.stringify(state.config));
+    $$("[data-config]").forEach((control) => {
+      const value = controlValue(control);
+      if (value !== undefined) setPath(next, control.dataset.config, value);
     });
-    config.searchers = collectSearchers();
-    const result = await api("/api/config", { method: "PUT", body: config });
-    state.config = result?.config || config;
-    populateConfig(state.config);
-    toast("配置已写入本地文件。", "success", "保存成功");
+    next.searchers = collectSearchers();
+    const c = next.concurrency || {};
+    if (c.max_per_account > c.max_jobs) throw new Error("单账号任务上限不能大于全局任务上限");
   } catch (error) {
-    toast(error.message, "error", "配置保存失败");
-  } finally {
-    setBusy(button, false);
+    return toast(error.message, "error", "设置有误");
   }
-}
-
-function defaultSearcher(type) {
-  const result = { type };
-  for (const definition of searcherTypes[type]?.fields || []) {
-    result[definition.name] = deepClone(definition.defaultValue);
-  }
-  return result;
-}
-
-function renderSearchers(searchers) {
-  elements.searcherList.replaceChildren();
-  for (const searcher of searchers) addSearcherCard(searcher);
-  updateSearcherEmpty();
-  refreshSearcherOrder();
-}
-
-function addSearcherCard(searcher = defaultSearcher("jsonFileSearcher")) {
-  const card = document.createElement("article");
-  card.className = "searcher-card";
-  card._data = deepClone(searcher);
-
-  const head = document.createElement("div");
-  head.className = "searcher-card-head";
-  const order = document.createElement("span");
-  order.className = "searcher-order";
-  const select = document.createElement("select");
-  select.className = "searcher-type";
-  select.setAttribute("aria-label", "搜索器类型");
-  for (const [value, definition] of Object.entries(searcherTypes)) {
-    select.append(new Option(definition.label, value));
-  }
-  const currentType = String(searcher.type || "jsonFileSearcher");
-  if (!searcherTypes[currentType]) {
-    select.append(new Option(`未知类型：${currentType}`, currentType));
-  }
-  select.value = currentType;
-
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "remove-searcher";
-  remove.textContent = "移除";
-  remove.addEventListener("click", () => {
-    card.remove();
-    refreshSearcherOrder();
-    updateSearcherEmpty();
+  await withBusy(button, async () => {
+    try {
+      const result = await api("/api/config", { method: "PUT", body: next });
+      state.config = result.config;
+      state.configDirty = false;
+      toast("设置已保存，对之后启动的任务生效", "success", "已保存");
+    } catch (error) {
+      toast(error.message, "error", "保存失败");
+    }
   });
-  head.append(order, select, remove);
+}
 
-  const fields = document.createElement("div");
-  fields.className = "searcher-fields";
-  card.append(head, fields);
-  elements.searcherList.append(card);
-  renderSearcherFields(card, currentType, searcher);
-
+function addSearcher(data = { type: "jsonFileSearcher" }) {
+  const node = $("#tpl-searcher").content.firstElementChild.cloneNode(true);
+  const select = $(".searcher-type", node);
+  const key = searcherKey(data.type);
+  for (const [type, meta] of Object.entries(SEARCHERS)) select.append(new Option(meta.label, type));
+  if (!key) select.append(new Option(`自定义：${data.type}`, data.type));
+  select.value = key || data.type;
+  node._extra = data; // 保留未在表单中展示的字段
+  renderSearcherFields(node, select.value, data);
   select.addEventListener("change", () => {
-    card._data = defaultSearcher(select.value);
-    renderSearcherFields(card, select.value, card._data);
+    renderSearcherFields(node, select.value, {});
+    markDirty();
   });
-  refreshSearcherOrder();
-  updateSearcherEmpty();
+  $("#searcher-list").append(node);
+  refreshSearcherIndex();
 }
 
-function renderSearcherFields(card, type, data) {
-  const container = $(".searcher-fields", card);
+function renderSearcherFields(node, type, data) {
+  const container = $(".searcher-fields", node);
   container.replaceChildren();
-  const definition = searcherTypes[type];
-  if (!definition) {
-    const note = document.createElement("p");
-    note.className = "muted wide";
-    note.textContent = "该类型不在当前界面的字段清单中，保存时会保留已有值。";
-    container.append(note);
+  const meta = SEARCHERS[type];
+  if (!meta) {
+    container.innerHTML = `<p class="muted tiny">该题库类型没有可视化表单，原有参数会原样保留。</p>`;
     return;
   }
-  if (!definition.fields.length) {
-    const note = document.createElement("p");
-    note.className = "muted wide";
-    note.textContent = "此搜索器无需额外配置。";
-    container.append(note);
-    return;
-  }
-
-  for (const item of definition.fields) {
+  if (!meta.fields.length) container.innerHTML = `<p class="muted tiny">无需额外参数。</p>`;
+  for (const item of meta.fields) {
     const label = document.createElement("label");
-    label.className = `input-field${item.wide ? " wide" : ""}`;
+    label.className = `field${item.wide ? " wide" : ""}`;
     const title = document.createElement("span");
     title.textContent = item.label;
-    let control;
-    if (item.kind === "textarea" || item.kind === "json") {
-      control = document.createElement("textarea");
-    } else if (item.kind === "method") {
-      control = document.createElement("select");
-      control.append(new Option("POST", "POST"), new Option("GET", "GET"));
-    } else {
-      control = document.createElement("input");
-      control.type = item.kind === "url" ? "url" : item.kind;
-      if (item.kind === "number") control.step = "1";
-    }
-    control.dataset.searcherField = item.name;
-    control.dataset.fieldKind = item.kind;
+    let input;
     const value = data[item.name] ?? item.defaultValue;
-    control.value = item.kind === "json" ? JSON.stringify(value || {}, null, 2) : String(value ?? "");
-    label.append(title, control);
+    if (item.kind === "textarea" || item.kind === "json") {
+      input = document.createElement("textarea");
+      input.rows = item.kind === "json" ? 3 : 4;
+      input.value = item.kind === "json" ? JSON.stringify(value ?? {}, null, 2) : String(value ?? "");
+    } else if (item.kind === "method") {
+      input = document.createElement("select");
+      input.append(new Option("POST", "POST"), new Option("GET", "GET"));
+      input.value = String(value || "POST").toUpperCase();
+    } else {
+      input = document.createElement("input");
+      input.type = item.kind === "number" ? "number" : item.kind === "password" ? "password" : item.kind === "url" ? "url" : "text";
+      input.value = value ?? "";
+      if (item.kind === "password") input.autocomplete = "off";
+    }
+    input.dataset.field = item.name;
+    input.dataset.kind = item.kind;
+    label.append(title, input);
     container.append(label);
   }
 }
 
 function collectSearchers() {
-  return $$(".searcher-card", elements.searcherList).map((card, index) => {
-    const type = $(".searcher-type", card).value;
-    const result = { ...(card._data || {}), type };
-    $$('[data-searcher-field]', card).forEach((control) => {
-      const kind = control.dataset.fieldKind;
-      const name = control.dataset.searcherField;
-      if (kind === "json") {
-        const raw = control.value.trim();
+  return $$("#searcher-list .searcher").map((node, index) => {
+    const type = $(".searcher-type", node).value;
+    const meta = SEARCHERS[type];
+    if (!meta) return { ...node._extra };
+    const result = { type };
+    for (const input of $$("[data-field]", node)) {
+      const name = input.dataset.field;
+      const raw = input.value;
+      if (input.dataset.kind === "json") {
         try {
-          result[name] = raw ? JSON.parse(raw) : {};
-        } catch (error) {
-          throw new Error(`第 ${index + 1} 个搜索器的“${name}”不是有效 JSON：${error.message}`);
+          result[name] = raw.trim() ? JSON.parse(raw) : {};
+        } catch {
+          throw new Error(`题库 #${index + 1} 的“${input.previousElementSibling.textContent}”不是合法 JSON`);
         }
-      } else if (kind === "number") {
-        result[name] = Number(control.value);
+      } else if (input.dataset.kind === "number") {
+        if (raw.trim() !== "") result[name] = Number(raw);
+      } else if (name === "o_field") {
+        result[name] = raw.trim() || null;
       } else {
-        result[name] = control.value;
+        result[name] = raw;
       }
-    });
+    }
     return result;
   });
 }
 
-function refreshSearcherOrder() {
-  $$(".searcher-card", elements.searcherList).forEach((card, index) => {
-    $(".searcher-order", card).textContent = String(index + 1).padStart(2, "0");
-  });
+function refreshSearcherIndex() {
+  $$("#searcher-list .searcher").forEach((node, index) => ($(".drag-index", node).textContent = index + 1));
+  updateSearcherEmpty();
 }
 
 function updateSearcherEmpty() {
-  elements.searcherEmpty.hidden = elements.searcherList.children.length > 0;
+  const list = $("#searcher-list");
+  const empty = list.querySelector(".empty");
+  if (!list.querySelector(".searcher")) {
+    if (!empty) list.insertAdjacentHTML("beforeend", `<div class="empty">尚未配置题库；未配置时无法完成章节测验和考试。</div>`);
+  } else {
+    empty?.remove();
+  }
 }
 
-function handleLoginKeydown(event) {
-  if (!state.auth.open) return;
-  if (event.key === "Escape") {
-    event.preventDefault();
-    closeLogin();
-    return;
-  }
-  if (event.key !== "Tab") return;
-  const focusable = $$('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])', elements.loginDialog)
-    .filter((node) => !node.hidden && node.offsetParent !== null);
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable.at(-1);
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
+function markDirty() {
+  state.configDirty = true;
 }
+
+/* ====================================================================== 事件绑定 */
 
 function bindEvents() {
-  $$("[data-view-target]").forEach((button) => {
-    button.addEventListener("click", () => switchView(button.dataset.viewTarget));
+  $$(".nav-item").forEach((item) => item.addEventListener("click", () => switchView(item.dataset.view)));
+
+  document.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-action],[data-stop],[data-retry],[data-unbasket],[data-exam],[data-close-drawer]");
+    if (!target) return;
+    if (target.dataset.stop) {
+      event.stopPropagation();
+      return stopJob(target.dataset.stop, target);
+    }
+    if (target.dataset.retry) {
+      event.stopPropagation();
+      return retryJob(target.dataset.retry, target);
+    }
+    if (target.dataset.unbasket) {
+      state.basket.delete(target.dataset.unbasket);
+      renderBasket();
+      return renderCourses();
+    }
+    if (target.dataset.exam !== undefined) {
+      event.preventDefault();
+      return openExams(Number(target.dataset.exam));
+    }
+    if (target.hasAttribute("data-close-drawer")) return closeDrawer();
+    switch (target.dataset.action) {
+      case "add-account":
+        return openLogin("add");
+      case "relogin":
+        return relogin(target.dataset.puid, target);
+      case "pick-account":
+        state.accountPuid = target.dataset.puid;
+        localStorage.setItem("cxk.account", state.accountPuid);
+        renderAccountSelect();
+        return switchView("tasks");
+      case "reload-courses":
+        return loadCourses({ refresh: true });
+      case "qr-refresh":
+        return startQr();
+    }
   });
-  window.addEventListener("hashchange", () => switchView(location.hash.slice(1)));
-  $("#refresh-accounts").addEventListener("click", () => loadAccounts(true));
-  $("#refresh-courses").addEventListener("click", () => loadCourses(true));
-  elements.accountSelect.addEventListener("change", () => {
-    updateAccountSessionUI();
-    void loadCourses(false);
+
+  $("#account-select").addEventListener("change", (event) => {
+    state.accountPuid = event.target.value;
+    localStorage.setItem("cxk.account", state.accountPuid);
+    $("#course-search").value = "";
+    renderAccountSelect();
   });
-  elements.openLogin.addEventListener("click", () => openLogin("add", null, elements.openLogin));
-  elements.reloginAccount.addEventListener("click", () => void reloginSelectedAccount());
-  $$('[data-login-method]', elements.loginDialog).forEach((tab) => {
-    tab.addEventListener("click", () => switchLoginMethod(tab.dataset.loginMethod));
+  $("#btn-refresh-courses").addEventListener("click", (event) => loadCourses({ refresh: true, button: event.currentTarget }));
+  $("#course-search").addEventListener("input", renderCourses);
+  $("#hide-ended").addEventListener("change", renderCourses);
+  $("#course-list").addEventListener("change", (event) => {
+    if (event.target.matches("input[data-course]")) toggleCourse(Number(event.target.dataset.course), event.target.checked);
   });
-  $$('[data-login-close]', elements.loginDialog).forEach((button) => {
-    button.addEventListener("click", () => closeLogin());
+  $("#btn-basket-clear").addEventListener("click", () => {
+    state.basket.clear();
+    renderBasket();
+    renderCourses();
   });
-  $("#login-close").addEventListener("click", () => closeLogin());
-  $("#qr-cancel").addEventListener("click", () => closeLogin());
-  elements.qrRefresh.addEventListener("click", () => void createQrFlow());
-  elements.passwordForm.addEventListener("submit", submitPasswordLogin);
-  $("#toggle-login-password").addEventListener("click", (event) => {
-    const visible = elements.loginPassword.type === "text";
-    elements.loginPassword.type = visible ? "password" : "text";
-    event.currentTarget.textContent = visible ? "显示" : "隐藏";
-    event.currentTarget.setAttribute("aria-label", visible ? "显示密码" : "隐藏密码");
-    elements.loginPassword.focus();
+  $("#btn-start").addEventListener("click", (event) => startJobs(event.currentTarget));
+
+  $("#job-scope").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-scope]");
+    if (button) setScope(button.dataset.scope);
   });
-  document.addEventListener("keydown", handleLoginKeydown);
-  $("#select-all-courses").addEventListener("click", () => selectAllCourses(true));
-  $("#clear-courses").addEventListener("click", () => selectAllCourses(false));
-  $("#clear-selection-queue").addEventListener("click", () => {
-    state.selections = {};
-    renderCourses(state.courses);
+  $("#job-search").addEventListener("input", renderJobs);
+  $("#job-account-filter").addEventListener("change", renderJobs);
+  $("#job-list").addEventListener("click", (event) => {
+    const card = event.target.closest(".job");
+    if (card && !event.target.closest("button")) openDrawer(card.dataset.id);
   });
-  elements.startJob.addEventListener("click", startJob);
-  elements.stopAllJobs.addEventListener("click", stopAllJobs);
-  $$('[data-job-scope]').forEach((button) => {
-    button.addEventListener("click", () => setJobScope(button.dataset.jobScope));
+  $("#job-list").addEventListener("keydown", (event) => {
+    const card = event.target.closest(".job");
+    if (card && event.key === "Enter") openDrawer(card.dataset.id);
   });
-  elements.jobFilterAccount.addEventListener("change", () => {
-    state.jobView.account = elements.jobFilterAccount.value;
-    state.jobView.terminalLimit = 12;
-    renderManagedJobs();
+  $("#btn-stop-all").addEventListener("click", async (event) => {
+    const running = state.payload.jobs.filter((job) => ACTIVE.has(job.state)).length;
+    if (!running) return toast("当前没有进行中的任务", "info");
+    if (!confirm(`确定停止全部 ${running} 个进行中的任务吗？`)) return;
+    await withBusy(event.currentTarget, async () => {
+      try {
+        const result = await api("/api/jobs/stop-all", { method: "POST", timeoutMs: 60000 });
+        toast(`已停止 ${result.stopped.length} 个，取消排队 ${result.cancelled_queued.length} 个`, "success");
+      } catch (error) {
+        toast(error.message, "error", "停止失败");
+      }
+    });
   });
-  elements.jobFilterState.addEventListener("change", () => {
-    state.jobView.status = elements.jobFilterState.value;
-    state.jobView.terminalLimit = 12;
-    renderManagedJobs();
+  $("#btn-clear-history").addEventListener("click", async (event) => {
+    if (!confirm("清除全部已结束任务的记录？（日志文件仍保留在 logs/jobs 目录）")) return;
+    await withBusy(event.currentTarget, async () => {
+      try {
+        const result = await api("/api/jobs/clear", { method: "POST" });
+        toast(`已清除 ${result.removed} 条记录`, "success");
+      } catch (error) {
+        toast(error.message, "error", "清除失败");
+      }
+    });
   });
-  elements.jobSearch.addEventListener("input", () => {
-    state.jobView.query = elements.jobSearch.value;
-    state.jobView.terminalLimit = 12;
-    renderManagedJobs();
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.drawerJobId && !$("dialog[open]")) closeDrawer();
   });
-  elements.jobShowMore.addEventListener("click", () => {
-    state.jobView.terminalLimit += 12;
-    renderManagedJobs();
+  $("#log-level").addEventListener("change", rerenderLog);
+  $("#log-follow").addEventListener("change", (event) => {
+    if (event.target.checked) $("#log-view").scrollTop = $("#log-view").scrollHeight;
   });
-  elements.showExternalProgress.addEventListener("click", showExternalProgress);
-  $("#scroll-log-bottom").addEventListener("click", () => {
-    elements.jobLog.scrollTop = elements.jobLog.scrollHeight;
+  $("#log-view").addEventListener("scroll", (event) => {
+    const view = event.currentTarget;
+    const atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 24;
+    $("#log-follow").checked = atBottom;
   });
-  $("#reload-config").addEventListener("click", () => loadConfig(true));
-  $("#save-config").addEventListener("click", saveConfig);
-  elements.configForm.addEventListener("submit", (event) => event.preventDefault());
-  $("#add-searcher").addEventListener("click", () => addSearcherCard());
-  window.addEventListener("focus", () => void refreshJobs(false, true));
-  window.addEventListener("online", () => void refreshJobs(false, true));
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void refreshJobs(false, true);
+  $("#btn-copy-log").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(state.log.lines.join("\n"));
+      toast("日志已复制", "success");
+    } catch {
+      toast("浏览器不允许访问剪贴板", "error");
+    }
   });
+
+  $("#btn-add-account").addEventListener("click", () => openLogin("add"));
+  $("#btn-reload-accounts").addEventListener("click", () => loadAccounts());
+  $("#login-tabs").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-method]");
+    if (button) switchLoginMethod(button.dataset.method);
+  });
+  $("#login-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (state.login.method === "password") submitPassword($("#btn-login-submit"));
+  });
+  $$("[data-close-dialog]").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
+  $("#login-dialog").addEventListener("close", stopQr);
+
+  $("#btn-reload-config").addEventListener("click", (event) => {
+    if (state.configDirty && !confirm("放弃未保存的修改并重新读取？")) return;
+    loadConfig({ notify: true, button: event.currentTarget });
+  });
+  $("#btn-save-config").addEventListener("click", (event) => saveConfig(event.currentTarget));
+  $("#config-form").addEventListener("input", markDirty);
+  $("#config-form").addEventListener("submit", (event) => event.preventDefault());
+  $("#btn-add-searcher").addEventListener("click", () => {
+    addSearcher({ type: "jsonFileSearcher" });
+    markDirty();
+  });
+  $("#searcher-list").addEventListener("click", (event) => {
+    const node = event.target.closest(".searcher");
+    if (!node) return;
+    if (event.target.closest("[data-remove]")) {
+      node.remove();
+      markDirty();
+      refreshSearcherIndex();
+    } else if (event.target.closest("[data-move]")) {
+      const step = Number(event.target.closest("[data-move]").dataset.move);
+      const sibling = step < 0 ? node.previousElementSibling : node.nextElementSibling;
+      if (sibling?.classList.contains("searcher")) {
+        step < 0 ? sibling.before(node) : sibling.after(node);
+        markDirty();
+        refreshSearcherIndex();
+      }
+    }
+  });
+  window.addEventListener("beforeunload", (event) => {
+    if (state.configDirty) event.preventDefault();
+  });
+
+  // 运行时长等相对时间每秒刷新
+  setInterval(() => {
+    if (state.payload.jobs.some((job) => ACTIVE.has(job.state))) renderJobs();
+  }, 1000);
 }
 
 async function init() {
   bindEvents();
-  switchView(location.hash.slice(1));
-  await Promise.allSettled([
-    refreshHealth(true),
-    refreshRuntimeSettings(),
-    loadAccounts(false),
-    refreshJobs(true),
-  ]);
-  state.pollers.push(window.setInterval(() => refreshHealth(false), 10000));
-  state.pollers.push(window.setInterval(() => refreshJobs(false), 1000));
+  const initial = location.hash.replace("#", "");
+  switchView(["tasks", "accounts", "settings"].includes(initial) ? initial : "tasks");
+  try {
+    const health = await api("/api/health", { timeoutMs: 5000 });
+    $("#app-version").textContent = `v${health.version}`;
+  } catch (error) {
+    setConn("offline", "后端未响应");
+  }
+  await Promise.all([loadAccounts(), api("/api/jobs").then(applyPayload).catch(() => {}), loadConfig()]);
+  connectEvents();
 }
-
-window.addEventListener("beforeunload", () => {
-  state.pollers.forEach((poller) => window.clearInterval(poller));
-  stopQrFlow(false);
-});
 
 init();

@@ -160,7 +160,8 @@ class PointWorkDto(TaskPointBase, QAQDtoBase):
             self.ktoken = self.attachment["defaults"]["ktoken"]
             self.enc = point["enc"]
             job = point.get("job")
-            needtodo = job is True
+            # 已完成 (isPassed) 的测验无需重做，避免重复拉取已批阅作业
+            needtodo = job is True and point.get("isPassed") is not True
             self.logger.info("解析Attachment成功")
         except (KeyError, TypeError) as error:
             self.logger.error("解析Attachment失败")
@@ -410,7 +411,7 @@ class PointWorkDto(TaskPointBase, QAQDtoBase):
             type=QuestionsExportType.Work,
             questions=self.questions,
         )
-        self.logger.info(f"导出全部试题 ({format}) [{self.title}(J.{self.job_id}/W.{self.work_id})]")
+        self.logger.info(f"导出全部试题 ({format_or_path}) [{self.title}(J.{self.job_id}/W.{self.work_id})]")
         if isinstance(format_or_path, Path):
             # 按路径导出
             with format_or_path.open("w", encoding="utf8") as fp:

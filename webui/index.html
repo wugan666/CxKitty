@@ -3,559 +3,312 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#f6f7f9" />
-    <title>CxKitty 本地控制台</title>
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%235278a8'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='Arial' font-size='24' font-weight='700' fill='white'%3ECX%3C/text%3E%3C/svg%3E"
-    />
-    <link rel="stylesheet" href="/styles.css" />
+    <meta name="color-scheme" content="light dark" />
+    <title>CxKitty 控制台</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f8a5b'/%3E%3Ctext x='16' y='21' font-size='13' font-family='Arial' font-weight='700' fill='white' text-anchor='middle'%3ECX%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <div class="app-shell">
-      <aside class="topbar" aria-label="主侧栏">
-        <a class="brand" href="#dashboard" aria-label="CxKitty 控制台首页">
-          <span class="brand-mark" aria-hidden="true">CX</span>
-          <span class="brand-text">
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">CX</div>
+          <div>
             <strong>CxKitty</strong>
-            <small>学习任务控制台</small>
-          </span>
-        </a>
-
-        <nav class="tabs" aria-label="主导航">
-          <button class="tab is-active" type="button" data-view-target="dashboard">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z" /></svg>
-            <span>任务概览</span>
+            <span id="app-version">学习通任务控制台</span>
+          </div>
+        </div>
+        <nav class="nav" aria-label="主导航">
+          <button class="nav-item active" data-view="tasks" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10" /></svg>
+            <span>任务</span>
+            <em class="nav-badge" id="nav-running" hidden>0</em>
           </button>
-          <button class="tab" type="button" data-view-target="config">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.07-.94l2.03-1.58-1.92-3.32-2.39.96a7.14 7.14 0 0 0-1.62-.94L14.87 3h-3.84l-.36 3.18c-.58.24-1.12.56-1.62.94l-2.39-.96-1.92 3.32 2.03 1.58c-.05.31-.08.64-.08.94s.03.63.08.94l-2.03 1.58 1.92 3.32 2.39-.96c.5.38 1.04.7 1.62.94l.36 3.18h3.84l.36-3.18c.58-.24 1.12-.56 1.62-.94l2.39.96 1.92-3.32-2.02-1.58ZM13 15.5A3.5 3.5 0 1 1 13 8a3.5 3.5 0 0 1 0 7.5Z" /></svg>
-            <span>项目配置</span>
+          <button class="nav-item" data-view="accounts" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
+            <span>账号</span>
+          </button>
+          <button class="nav-item" data-view="settings" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></svg>
+            <span>设置</span>
           </button>
         </nav>
-
-        <div class="status-strip" aria-label="运行状态">
-          <span class="status-strip-label">系统状态</span>
-          <div class="status-item">
-            <span id="service-dot" class="status-dot is-pending"></span>
-            <span>
-              <small>服务</small>
-              <strong id="service-status">检测中</strong>
-            </span>
-          </div>
-          <div class="status-item">
-            <span id="job-dot" class="status-dot is-idle"></span>
-            <span>
-              <small>任务</small>
-              <strong id="job-status">空闲</strong>
-            </span>
+        <div class="sidebar-foot">
+          <div class="conn" id="conn-state" data-state="connecting">
+            <i></i><span>正在连接…</span>
           </div>
         </div>
       </aside>
 
-      <main class="main-content">
-        <section id="view-dashboard" class="view" aria-labelledby="dashboard-title">
-          <div class="page-heading">
+      <main class="main">
+        <!-- ============================== 任务 ============================== -->
+        <section class="view active" id="view-tasks" aria-labelledby="tasks-title">
+          <header class="page-head">
             <div>
-              <p class="eyebrow">任务概览</p>
-              <h1 id="dashboard-title">任务仪表盘</h1>
-              <p>选择账号与课程，在浏览器中启动、观察或停止本地任务。</p>
+              <h1 id="tasks-title">任务</h1>
+              <p class="muted">每门课程是一个独立进程；课程内视频与文档 / 测验并行执行。</p>
             </div>
-            <div class="job-summary" aria-live="polite">
-              <span id="job-summary-badge" class="badge badge-idle">等待任务</span>
-              <span id="job-summary-meta">尚未启动</span>
+            <div class="head-actions">
+              <button class="btn ghost" id="btn-clear-history" type="button">清除历史</button>
+              <button class="btn danger-ghost" id="btn-stop-all" type="button">全部停止</button>
             </div>
+          </header>
+
+          <div class="stats" id="stats">
+            <div class="stat"><span>运行中</span><strong id="stat-running">0</strong><small id="stat-limit">上限 —</small></div>
+            <div class="stat"><span>排队</span><strong id="stat-queued">0</strong><small id="stat-per-account">单账号 —</small></div>
+            <div class="stat"><span>已完成</span><strong id="stat-completed">0</strong><small id="stat-failed">失败 0</small></div>
+            <div class="stat"><span>本轮处理</span><strong id="stat-items">0</strong><small id="stat-items-detail">视频 0 · 文档 0 · 题目 0</small></div>
           </div>
 
-          <div class="dashboard-metrics" aria-label="任务关键指标">
-            <article class="metric-card">
-              <div class="metric-copy">
-                <span class="metric-label">运行任务</span>
-                <strong id="metric-task-value">0</strong>
-                <small id="metric-task-meta">全局并发加载中</small>
+          <div class="task-layout">
+            <!-- 新建任务 -->
+            <section class="card composer" aria-labelledby="composer-title">
+              <div class="card-head">
+                <h2 id="composer-title">新建任务</h2>
+                <button class="link" id="btn-refresh-courses" type="button">刷新课程</button>
               </div>
-              <div id="metric-task-ring" class="metric-ring is-unknown" aria-hidden="true">
-                <span id="metric-task-ring-value">—</span>
+              <label class="field">
+                <span>账号</span>
+                <select id="account-select"></select>
+              </label>
+              <div class="account-hint" id="account-hint"></div>
+              <div class="course-tools">
+                <input type="search" id="course-search" placeholder="搜索课程 / 老师" autocomplete="off" />
+                <label class="check small"><input type="checkbox" id="hide-ended" checked /><span>隐藏已结课</span></label>
               </div>
-            </article>
-
-            <article class="metric-card">
-              <div class="metric-copy">
-                <span class="metric-label">活动账号</span>
-                <strong id="metric-chapter-value">0</strong>
-                <small id="metric-chapter-meta">暂无账号执行任务</small>
-              </div>
-              <div id="metric-chapter-ring" class="metric-ring is-unknown" aria-hidden="true">
-                <span id="metric-chapter-ring-value">—</span>
-              </div>
-            </article>
-
-            <article class="metric-card">
-              <div class="metric-copy">
-                <span class="metric-label">等待队列</span>
-                <strong id="metric-batch-value">0</strong>
-                <small id="metric-batch-meta">没有排队任务</small>
-              </div>
-              <div id="metric-batch-ring" class="metric-ring is-unknown" aria-hidden="true">
-                <span id="metric-batch-ring-value">—</span>
-              </div>
-            </article>
-
-            <article class="metric-card processed-metric">
-              <div class="metric-copy">
-                <span class="metric-label">本轮任务</span>
-                <strong id="metric-processed-value">0</strong>
-                <small>
-                  视频 <b id="progress-videos">0</b>
-                  · 文档 <b id="progress-documents">0</b>
-                  · 题目 <b id="progress-questions">0</b>
-                </small>
-              </div>
-              <div class="metric-total" aria-hidden="true">总</div>
-            </article>
-          </div>
-
-          <section class="managed-jobs-section" aria-labelledby="managed-jobs-title">
-            <div class="dashboard-section-head managed-jobs-head">
-              <div>
-                <h2 id="managed-jobs-title">并发工作台</h2>
-                <span id="managed-jobs-summary" aria-live="polite">暂无托管任务</span>
-              </div>
-              <div class="managed-jobs-actions">
-                <span id="concurrency-limits" class="limit-badge">并发限制加载中</span>
-                <button id="stop-all-jobs" class="button button-danger" type="button" disabled>
-                  <span aria-hidden="true">■</span> 停止全部
-                </button>
-              </div>
-            </div>
-            <div class="job-workbench-toolbar" aria-label="任务筛选">
-              <div class="job-scope-tabs" role="tablist" aria-label="任务范围">
-                <button id="job-scope-active" type="button" data-job-scope="active" aria-selected="false">活动</button>
-                <button id="job-scope-all" class="is-active" type="button" data-job-scope="all" aria-selected="true">全部</button>
-                <button id="job-scope-history" type="button" data-job-scope="history" aria-selected="false">历史</button>
-              </div>
-              <select id="job-filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select>
-              <select id="job-filter-state" aria-label="按状态筛选"><option value="all">全部状态</option></select>
-              <input id="job-search" type="search" placeholder="搜索账号、课程或任务 ID" autocomplete="off" />
-              <span id="job-visible-count" class="muted">显示 0 项</span>
-            </div>
-            <div id="managed-job-list" class="managed-job-list">
-              <div class="empty-state compact-empty">
-                <span aria-hidden="true">◇</span>
-                <p>启动任务后将在这里显示独立进度</p>
-              </div>
-            </div>
-            <button id="job-show-more" class="button button-secondary job-show-more" type="button" hidden>显示更多历史任务</button>
-          </section>
-
-          <div class="dashboard-section-head">
-            <div>
-              <h2 id="selected-task-heading">选中任务详情</h2>
-              <span id="selected-task-context">点击工作台卡片查看独立进度与日志</span>
-            </div>
-            <button id="show-external-progress" class="text-button" type="button" hidden>返回外部 CLI 任务</button>
-          </div>
-
-          <section id="progress-card" class="panel progress-overview" aria-labelledby="progress-title">
-            <div class="progress-topline">
-              <div class="progress-heading">
-                <span id="progress-status-badge" class="progress-status is-idle">等待任务</span>
-                <div>
-                  <h2 id="progress-title">执行详情</h2>
-                  <p id="progress-message" aria-live="polite">暂无正在执行的任务</p>
+              <div class="course-list" id="course-list" role="list"></div>
+              <div class="basket" id="basket" hidden>
+                <div class="basket-head">
+                  <strong>待启动 <em id="basket-count">0</em></strong>
+                  <button class="link" id="btn-basket-clear" type="button">清空</button>
                 </div>
+                <ul id="basket-list"></ul>
               </div>
-              <div class="progress-origin">
-                <span id="progress-source">尚未检测</span>
-                <span id="progress-updated">最后更新 —</span>
-              </div>
-            </div>
-
-            <div id="progress-external-notice" class="external-task-notice" hidden>
-              <strong>外部任务</strong>
-              <span>进度来自命令行日志，可以继续观察，但不能在这里停止。</span>
-            </div>
-
-            <div class="task-focus">
-              <div class="task-focus-copy">
-                <div class="task-focus-label">
-                  <span id="progress-task-type">当前任务</span>
-                  <span class="live-indicator"><i aria-hidden="true"></i><span id="progress-live-label">实时跟进</span></span>
-                </div>
-                <strong id="progress-task-title" class="task-focus-title">—</strong>
-                <span id="progress-task-value" class="task-focus-value">等待任务进度</span>
-              </div>
-              <div class="primary-progress-number" aria-label="当前任务完成百分比">
-                <strong id="progress-percent">0</strong><span>%</span>
-              </div>
-            </div>
-
-            <div class="task-progress-line">
-              <div class="progress-track main-track" role="progressbar" aria-label="当前任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                <span id="progress-bar"></span>
-              </div>
-              <div class="task-progress-caption">
-                <span>当前任务</span>
-                <strong id="progress-task-hint">等待进度数据</strong>
-              </div>
-            </div>
-
-            <div class="progress-stages" aria-label="任务层级进度">
-              <article class="progress-stage">
-                <div class="stage-index">01</div>
-                <div class="stage-content">
-                  <div class="stage-heading">
-                    <span>当前课程</span>
-                    <small id="progress-course-meta">等待课程信息</small>
-                  </div>
-                  <strong id="progress-course">—</strong>
-                </div>
-              </article>
-
-              <article class="progress-stage">
-                <div class="stage-index">02</div>
-                <div class="stage-content">
-                  <div class="stage-heading">
-                    <span>章节进度</span>
-                    <strong id="progress-chapter-percent">—</strong>
-                  </div>
-                  <strong id="progress-chapter">—</strong>
-                  <small id="progress-chapter-meta">等待章节信息</small>
-                  <div class="progress-track stage-track" role="progressbar" aria-label="章节进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                    <span id="progress-chapter-bar"></span>
-                  </div>
-                </div>
-              </article>
-
-              <article class="progress-stage">
-                <div class="stage-index">03</div>
-                <div class="stage-content">
-                  <div class="stage-heading">
-                    <span>课程批次</span>
-                    <strong id="progress-batch-percent">—</strong>
-                  </div>
-                  <strong id="progress-batch-label">等待批次信息</strong>
-                  <small id="progress-batch-hint">启动任务后显示课程范围</small>
-                  <div class="progress-track stage-track" role="progressbar" aria-label="批次课程进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                    <span id="progress-batch-bar"></span>
-                  </div>
-                </div>
-              </article>
-            </div>
-
-          </section>
-
-          <div class="dashboard-grid">
-            <section class="panel task-panel" aria-labelledby="task-title">
-              <div class="panel-heading">
-                <div>
-                  <p class="section-kicker">任务设置</p>
-                  <h2 id="task-title">新建任务</h2>
-                </div>
-                <button id="refresh-accounts" class="icon-button" type="button">
-                  刷新账号
-                </button>
-              </div>
-
-              <div class="field-group">
-                <label for="account-select">运行账号</label>
-                <div class="inline-control">
-                  <select id="account-select">
-                    <option value="">正在加载账号…</option>
-                  </select>
-                  <button id="refresh-courses" class="button button-secondary" type="button">
-                    刷新课程
-                  </button>
-                </div>
-                <div class="account-actions">
-                  <span id="account-session-badge" class="account-session-badge is-unknown">未选择账号</span>
-                  <span class="spacer"></span>
-                  <button id="open-login" class="text-button" type="button">登录账号</button>
-                  <button id="relogin-account" class="text-button" type="button" disabled>重新登录</button>
-                </div>
-                <p id="account-hint" class="field-hint">请选择本地已保存的登录会话。</p>
-              </div>
-
-              <div class="course-toolbar">
-                <div>
-                  <span class="field-label">课程选择</span>
-                  <span id="course-count" class="muted">0 门课程</span>
-                </div>
-                <div class="button-row compact">
-                  <button id="select-all-courses" class="text-button" type="button">全选</button>
-                  <button id="clear-courses" class="text-button" type="button">清空</button>
-                </div>
-              </div>
-
-              <div id="course-list" class="course-list" aria-live="polite">
-                <div class="empty-state">
-                  <span aria-hidden="true">◇</span>
-                  <p>选择账号后加载课程</p>
-                </div>
-              </div>
-
-              <div class="selection-queue-block">
-                <div class="queue-heading">
-                  <div>
-                    <span class="field-label">并发任务队列</span>
-                    <span id="selection-queue-count" class="muted">0 个独立任务</span>
-                  </div>
-                  <button id="clear-selection-queue" class="text-button" type="button">全部移除</button>
-                </div>
-                <div id="selection-queue" class="selection-queue" aria-live="polite">
-                  <div class="empty-state queue-empty">
-                    <span aria-hidden="true">＋</span>
-                    <p>在任意账号下勾选课程</p>
-                  </div>
-                </div>
-              </div>
-
-              <div class="task-actions">
-                <button id="start-job" class="button button-primary" type="button">
-                  <span aria-hidden="true">▶</span> 启动全部
-                </button>
-                <span id="queue-limit-hint" class="queue-limit-hint">任务将按并发限制自动排队</span>
-              </div>
+              <button class="btn primary block" id="btn-start" type="button" disabled>启动任务</button>
+              <p class="muted tiny" id="start-hint">勾选课程后启动；超过并发上限的任务会自动排队。</p>
             </section>
 
-            <section class="panel log-panel" aria-labelledby="log-title">
-              <div class="panel-heading">
-                <div>
-                  <p class="section-kicker">任务输出</p>
-                  <h2 id="log-title">任务详细日志</h2>
-                </div>
-                <div class="log-tools">
-                  <span id="log-line-count" class="muted">0 行</span>
-                  <button id="scroll-log-bottom" class="icon-button" type="button">到底部</button>
+            <!-- 任务列表 -->
+            <section class="card jobs" aria-labelledby="jobs-title">
+              <div class="card-head">
+                <h2 id="jobs-title">任务列表</h2>
+                <div class="segmented" role="tablist" id="job-scope">
+                  <button type="button" data-scope="active" class="active">进行中</button>
+                  <button type="button" data-scope="all">全部</button>
+                  <button type="button" data-scope="history">已结束</button>
                 </div>
               </div>
-              <div class="command-line">
-                <span>命令</span>
-                <code id="job-command">—</code>
+              <div class="job-filters">
+                <input type="search" id="job-search" placeholder="搜索课程 / 账号" autocomplete="off" />
+                <select id="job-account-filter"><option value="">全部账号</option></select>
               </div>
-              <pre id="job-log" class="terminal" tabindex="0" aria-label="任务实时日志"><code>等待任务输出…</code></pre>
+              <div class="job-list" id="job-list"></div>
+              <details class="cli-runs" id="cli-runs" hidden>
+                <summary>命令行任务 <em id="cli-count">0</em></summary>
+                <div class="job-list" id="cli-list"></div>
+              </details>
             </section>
           </div>
         </section>
 
-        <section id="view-config" class="view" aria-labelledby="config-title" hidden>
-          <div class="page-heading config-heading">
+        <!-- ============================== 账号 ============================== -->
+        <section class="view" id="view-accounts" aria-labelledby="accounts-title">
+          <header class="page-head">
             <div>
-              <p class="eyebrow">配置管理</p>
-              <h1 id="config-title">项目配置</h1>
-              <p>编辑本地配置。保存时会提交完整对象，并保留界面未展示的兼容字段。</p>
+              <h1 id="accounts-title">账号</h1>
+              <p class="muted">会话保存在本机 session 目录；登录相关接口仅允许本机访问。</p>
             </div>
-            <div class="button-row">
-              <button id="reload-config" class="button button-secondary" type="button">
-                重新加载
-              </button>
-              <button id="save-config" class="button button-primary" type="button">
-                保存配置
-              </button>
+            <div class="head-actions">
+              <button class="btn ghost" id="btn-reload-accounts" type="button">刷新</button>
+              <button class="btn primary" id="btn-add-account" type="button">添加账号</button>
             </div>
-          </div>
+          </header>
+          <div class="account-grid" id="account-grid"></div>
+        </section>
 
-          <form id="config-form" class="config-layout" autocomplete="off">
-            <section class="config-section panel">
-              <div class="config-section-heading">
-                <span class="section-index">01</span>
-                <div><h2>基础设置</h2><p>界面、会话和网络行为。</p></div>
-              </div>
-              <div class="form-grid">
-                <label class="switch-field">
-                  <span><strong>多会话模式</strong><small>启动时允许选择不同账号</small></span>
-                  <input type="checkbox" data-config="multi_session" />
-                  <i></i>
-                </label>
-                <label class="switch-field">
-                  <span><strong>账号信息打码</strong><small>界面隐藏姓名和手机号</small></span>
-                  <input type="checkbox" data-config="mask_acc" />
-                  <i></i>
-                </label>
-                <label class="switch-field">
-                  <span><strong>获取已上传人脸</strong><small>登录后尝试同步人脸图片</small></span>
-                  <input type="checkbox" data-config="fetch_uploaded_face" />
-                  <i></i>
-                </label>
-                <label class="input-field">
-                  <span>TUI 最大高度</span>
-                  <input type="number" min="8" data-config="tui_max_height" data-nullable="true" />
-                  <small>留空表示自动适配。</small>
-                </label>
-                <label class="input-field field-span-2">
-                  <span>代理</span>
-                  <input type="text" data-config="proxy" data-nullable="true" placeholder="auto / null / http://127.0.0.1:7890" />
-                  <small>使用 auto 自动探测本地 7890 端口，留空表示强制直连。</small>
-                </label>
-              </div>
-            </section>
+        <!-- ============================== 设置 ============================== -->
+        <section class="view" id="view-settings" aria-labelledby="settings-title">
+          <header class="page-head">
+            <div>
+              <h1 id="settings-title">设置</h1>
+              <p class="muted">保存后写入 config.yml，对之后启动的任务生效。</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn ghost" id="btn-reload-config" type="button">重新读取</button>
+              <button class="btn primary" id="btn-save-config" type="button">保存设置</button>
+            </div>
+          </header>
 
-            <section class="config-section panel">
-              <div class="config-section-heading">
-                <span class="section-index">02</span>
-                <div><h2>路径</h2><p>本地会话、日志和导出目录。</p></div>
+          <form class="settings" id="config-form" autocomplete="off">
+            <fieldset class="card">
+              <legend>并发</legend>
+              <div class="grid">
+                <label class="field"><span>全局任务上限</span><input type="number" min="1" max="64" data-config="concurrency.max_jobs" data-kind="int" /><small>同时运行的课程进程数</small></label>
+                <label class="field"><span>单账号任务上限</span><input type="number" min="1" max="64" data-config="concurrency.max_per_account" data-kind="int" /><small>同一账号同时运行的课程数</small></label>
+                <label class="field"><span>课程内视频通道</span><input type="number" min="1" max="8" data-config="concurrency.video_lanes" data-kind="int" data-default="1" /><small>同一课程同时播放的视频数，1 最稳妥</small></label>
+                <label class="field"><span>课程内文档/测验通道</span><input type="number" min="1" max="8" data-config="concurrency.light_lanes" data-kind="int" data-default="2" /><small>与视频并行处理</small></label>
+                <label class="field"><span>章节扫描并发</span><input type="number" min="1" max="16" data-config="concurrency.scan_workers" data-kind="int" data-default="4" /><small>启动时拉取任务点的并发请求数</small></label>
               </div>
-              <div class="form-grid">
-                <label class="input-field"><span>会话目录</span><input type="text" data-config="session_path" /></label>
-                <label class="input-field"><span>日志目录</span><input type="text" data-config="log_path" /></label>
-                <label class="input-field"><span>导出目录</span><input type="text" data-config="export_path" /></label>
-                <label class="input-field"><span>人脸图片目录</span><input type="text" data-config="face_image_path" /></label>
-              </div>
-            </section>
+            </fieldset>
 
-            <section class="config-section panel">
-              <div class="config-section-heading">
-                <span class="section-index">03</span>
-                <div><h2>视频</h2><p>播放速度与心跳上报节奏。</p></div>
+            <fieldset class="card">
+              <legend>视频</legend>
+              <div class="grid">
+                <label class="check"><input type="checkbox" data-config="video.enable" /><span>处理视频任务点</span></label>
+                <label class="field"><span>倍速</span><input type="number" min="0.1" step="0.1" data-config="video.speed" data-kind="float" /></label>
+                <label class="field"><span>完成后等待（秒）</span><input type="number" min="0" data-config="video.wait" data-kind="int" /></label>
+                <label class="field"><span>上报间隔（秒）</span><input type="number" min="1" data-config="video.report_rate" data-kind="int" /><small>没事别改</small></label>
               </div>
-              <div class="form-grid">
-                <label class="switch-field">
-                  <span><strong>启用视频任务</strong><small>处理课程中的视频任务点</small></span>
-                  <input type="checkbox" data-config="video.enable" /><i></i>
-                </label>
-                <label class="input-field"><span>任务后等待（秒）</span><input type="number" min="0" data-config="video.wait" /></label>
-                <label class="input-field"><span>播放倍速</span><input type="number" min="0.1" step="0.1" data-config="video.speed" /></label>
-                <label class="input-field"><span>上报间隔（秒）</span><input type="number" min="1" data-config="video.report_rate" /></label>
-              </div>
-            </section>
+            </fieldset>
 
-            <section class="config-section panel">
-              <div class="config-section-heading">
-                <span class="section-index">04</span>
-                <div><h2>作业</h2><p>章节测验、导出与失败回退。</p></div>
+            <fieldset class="card">
+              <legend>文档与章节测验</legend>
+              <div class="grid">
+                <label class="check"><input type="checkbox" data-config="document.enable" /><span>处理文档任务点</span></label>
+                <label class="field"><span>文档完成后等待（秒）</span><input type="number" min="0" data-config="document.wait" data-kind="int" /></label>
+                <label class="check"><input type="checkbox" data-config="work.enable" /><span>完成章节测验</span></label>
+                <label class="field"><span>测验完成后等待（秒）</span><input type="number" min="0" data-config="work.wait" data-kind="int" /></label>
+                <label class="check"><input type="checkbox" data-config="work.export" /><span>导出测验试题</span></label>
+                <label class="check"><input type="checkbox" data-config="work.fallback_fuzzer" /><span>未匹配时随机作答</span></label>
+                <label class="check"><input type="checkbox" data-config="work.fallback_save" /><span>未完成时临时保存</span></label>
               </div>
-              <div class="form-grid">
-                <label class="switch-field"><span><strong>启用作业</strong><small>自动处理章节测验</small></span><input type="checkbox" data-config="work.enable" /><i></i></label>
-                <label class="switch-field"><span><strong>仅导出试题</strong><small>保存题目数据供后续使用</small></span><input type="checkbox" data-config="work.export" /><i></i></label>
-                <label class="switch-field"><span><strong>随机回退</strong><small>无答案时随机填写</small></span><input type="checkbox" data-config="work.fallback_fuzzer" /><i></i></label>
-                <label class="switch-field"><span><strong>失败时保存</strong><small>未完成时临时保存作答</small></span><input type="checkbox" data-config="work.fallback_save" /><i></i></label>
-                <label class="input-field"><span>任务后等待（秒）</span><input type="number" min="0" data-config="work.wait" /></label>
-              </div>
-            </section>
+            </fieldset>
 
-            <section class="config-section panel">
-              <div class="config-section-heading">
-                <span class="section-index">05</span>
-                <div><h2>文档</h2><p>文档阅读任务设置。</p></div>
+            <fieldset class="card">
+              <legend>考试</legend>
+              <div class="grid">
+                <label class="check"><input type="checkbox" data-config="exam.confirm_submit" /><span>交卷前需要确认</span></label>
+                <label class="check"><input type="checkbox" data-config="exam.fallback_fuzzer" /><span>未匹配时随机作答</span></label>
+                <label class="field"><span>每题提交间隔（秒）</span><input type="number" min="0" step="0.5" data-config="exam.persubmit_delay" data-kind="float" /></label>
               </div>
-              <div class="form-grid">
-                <label class="switch-field"><span><strong>启用文档任务</strong><small>自动上报文档阅读进度</small></span><input type="checkbox" data-config="document.enable" /><i></i></label>
-                <label class="input-field"><span>任务后等待（秒）</span><input type="number" min="0" data-config="document.wait" /></label>
-              </div>
-            </section>
+              <p class="note">WebUI 中运行的考试无法交互确认：开启“交卷前需要确认”时会保留作答但不交卷，需要自动交卷请关闭此项。</p>
+            </fieldset>
 
-            <section class="config-section panel">
-              <div class="config-section-heading">
-                <span class="section-index">06</span>
-                <div><h2>考试</h2><p>提交节奏与交卷确认。</p></div>
-              </div>
-              <div class="form-grid">
-                <label class="switch-field"><span><strong>随机回退</strong><small>无答案时随机填写</small></span><input type="checkbox" data-config="exam.fallback_fuzzer" /><i></i></label>
-                <label class="switch-field"><span><strong>交卷前确认</strong><small>最终提交前等待人工确认</small></span><input type="checkbox" data-config="exam.confirm_submit" /><i></i></label>
-                <label class="input-field"><span>每题提交延迟（秒）</span><input type="number" min="0" step="0.5" data-config="exam.persubmit_delay" /></label>
-              </div>
-            </section>
+            <fieldset class="card">
+              <legend>题库 <button class="link" id="btn-add-searcher" type="button">+ 添加题库</button></legend>
+              <p class="muted tiny">多个题库会并行查询，按顺序取第一个匹配的答案。</p>
+              <div id="searcher-list" class="searchers"></div>
+            </fieldset>
 
-            <section class="config-section panel">
-              <div class="config-section-heading">
-                <span class="section-index">07</span>
-                <div><h2>并发调度</h2><p>控制多账号、多课程同时执行的任务数量。</p></div>
+            <fieldset class="card">
+              <legend>常规</legend>
+              <div class="grid">
+                <label class="field wide"><span>网络代理</span><input type="text" data-config="proxy" data-kind="proxy" placeholder="auto / 留空直连 / http://127.0.0.1:7890" /><small>auto：自动检测 127.0.0.1:7890</small></label>
+                <label class="check"><input type="checkbox" data-config="mask_acc" /><span>姓名手机号打码</span></label>
+                <label class="check"><input type="checkbox" data-config="fetch_uploaded_face" /><span>拉取预上传人脸</span></label>
+                <label class="check"><input type="checkbox" data-config="multi_session" /><span>命令行多会话选择</span></label>
+                <label class="field"><span>命令行界面高度</span><input type="number" min="1" data-config="tui_max_height" data-kind="int-null" placeholder="自适应" /></label>
               </div>
-              <div class="form-grid">
-                <label class="input-field">
-                  <span>全局并发上限</span>
-                  <input type="number" min="1" step="1" value="8" data-default="8" data-config="concurrency.max_jobs" />
-                  <small>所有账号合计同时运行的任务数，默认 8。</small>
-                </label>
-                <label class="input-field">
-                  <span>单账号并发上限</span>
-                  <input type="number" min="1" step="1" value="3" data-default="3" data-config="concurrency.max_per_account" />
-                  <small>同一账号同时运行的课程数，默认 3。</small>
-                </label>
-              </div>
-            </section>
+            </fieldset>
 
-            <section class="config-section panel searchers-section">
-              <div class="config-section-heading searcher-heading">
-                <span class="section-index">08</span>
-                <div><h2>题库搜索器</h2><p>按顺序调用启用的本地或在线题库。</p></div>
-                <button id="add-searcher" class="button button-secondary" type="button">添加搜索器</button>
+            <fieldset class="card">
+              <legend>路径</legend>
+              <div class="grid">
+                <label class="field"><span>会话目录</span><input type="text" data-config="session_path" /></label>
+                <label class="field"><span>日志目录</span><input type="text" data-config="log_path" /></label>
+                <label class="field"><span>导出目录</span><input type="text" data-config="export_path" /></label>
+                <label class="field"><span>人脸图片目录</span><input type="text" data-config="face_image_path" /></label>
               </div>
-              <div id="searcher-list" class="searcher-list"></div>
-              <div id="searcher-empty" class="empty-state searcher-empty">
-                <span aria-hidden="true">＋</span>
-                <p>尚未配置题库搜索器</p>
-                <small>点击“添加搜索器”创建第一项。</small>
-              </div>
-            </section>
+            </fieldset>
           </form>
         </section>
       </main>
     </div>
 
-    <div id="login-dialog" class="login-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title" data-mode="add" data-method="password" data-qr-state="idle" hidden>
-      <button class="login-backdrop" type="button" data-login-close aria-label="关闭登录窗口"></button>
-      <section class="login-sheet" tabindex="-1">
-        <header class="login-head">
+    <!-- 任务详情 -->
+    <aside class="drawer" id="job-drawer" aria-hidden="true" aria-labelledby="drawer-title">
+      <div class="drawer-backdrop" data-close-drawer></div>
+      <div class="drawer-panel" role="dialog" aria-modal="true">
+        <header class="drawer-head">
           <div>
-            <p class="section-kicker">学习通账号</p>
-            <h2 id="login-title">登录账号</h2>
+            <h2 id="drawer-title">任务详情</h2>
+            <p class="muted" id="drawer-sub"></p>
           </div>
-          <button id="login-close" class="login-close" type="button" aria-label="关闭">×</button>
+          <button class="icon-btn" type="button" data-close-drawer aria-label="关闭">✕</button>
         </header>
-
-        <div class="login-tabs" role="tablist" aria-label="登录方式">
-          <button id="password-login-tab" type="button" role="tab" aria-selected="true" aria-controls="password-login-panel" data-login-method="password">密码登录</button>
-          <button id="qr-login-tab" type="button" role="tab" aria-selected="false" aria-controls="qr-login-panel" data-login-method="qr">二维码登录</button>
-        </div>
-
-        <div id="login-error" class="login-error" role="alert" hidden></div>
-
-        <section id="password-login-panel" class="login-panel" role="tabpanel" aria-labelledby="password-login-tab">
-          <form id="password-login-form" autocomplete="on">
-            <label class="input-field">
-              <span>手机号</span>
-              <input id="login-phone" type="tel" inputmode="tel" autocomplete="username" placeholder="学习通绑定手机号" required />
-            </label>
-            <label class="input-field">
-              <span>密码</span>
-              <span class="password-control">
-                <input id="login-password" type="password" autocomplete="current-password" placeholder="学习通密码" required />
-                <button id="toggle-login-password" type="button" aria-label="显示密码">显示</button>
-              </span>
-            </label>
-            <label class="remember-password">
-              <input id="remember-password" type="checkbox" checked />
-              <span><strong>记住密码，便于会话失效后自动重登</strong><small>密码会以明文保存在本机 session 文件中；仅在可信设备上启用。</small></span>
-            </label>
-            <div id="password-login-status" class="login-inline-status" aria-live="polite"></div>
-            <button id="password-login-submit" class="button button-primary login-submit" type="submit">登录并保存会话</button>
-          </form>
-        </section>
-
-        <section id="qr-login-panel" class="login-panel" role="tabpanel" aria-labelledby="qr-login-tab" hidden>
-          <div class="qr-frame">
-            <div class="qr-placeholder" aria-hidden="true">正在准备二维码…</div>
-            <img id="qr-code" alt="学习通登录二维码" hidden />
-            <div id="qr-overlay" class="qr-overlay" hidden>二维码已过期</div>
-          </div>
-          <div class="qr-state-line">
-            <span id="qr-status-dot" class="status-dot is-pending"></span>
-            <div>
-              <strong id="qr-status">准备中</strong>
-              <small id="qr-status-message">正在向本地服务申请二维码</small>
+        <div class="drawer-body">
+          <div id="drawer-summary"></div>
+          <div class="log-head">
+            <strong>运行日志</strong>
+            <div class="log-tools">
+              <select id="log-level">
+                <option value="">全部</option>
+                <option value="WARNING">警告及以上</option>
+                <option value="ERROR">仅错误</option>
+              </select>
+              <label class="check small"><input type="checkbox" id="log-follow" checked /><span>跟随</span></label>
+              <button class="link" id="btn-copy-log" type="button">复制</button>
             </div>
-            <time id="qr-expiry">--:--</time>
           </div>
-          <div class="qr-actions">
-            <button id="qr-refresh" class="button button-secondary" type="button">刷新二维码</button>
-            <button id="qr-cancel" class="text-button" type="button">取消</button>
-          </div>
-        </section>
-      </section>
-    </div>
+          <pre class="log" id="log-view" tabindex="0"></pre>
+        </div>
+        <footer class="drawer-foot" id="drawer-actions"></footer>
+      </div>
+    </aside>
 
-    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
-    <script src="/app.js" defer></script>
+    <!-- 登录 -->
+    <dialog class="modal" id="login-dialog">
+      <form method="dialog" class="modal-body" id="login-form">
+        <header class="modal-head">
+          <h2 id="login-title">添加账号</h2>
+          <button class="icon-btn" type="button" data-close-dialog aria-label="关闭">✕</button>
+        </header>
+        <div class="segmented wide" id="login-tabs">
+          <button type="button" data-method="password" class="active">密码登录</button>
+          <button type="button" data-method="qr">扫码登录</button>
+        </div>
+        <div class="login-pane" data-pane="password">
+          <label class="field"><span>手机号</span><input type="tel" id="login-phone" autocomplete="username" inputmode="numeric" /></label>
+          <label class="field"><span>密码</span><input type="password" id="login-password" autocomplete="current-password" /></label>
+          <label class="check"><input type="checkbox" id="login-remember" checked /><span>保存密码（会话失效时自动重登）</span></label>
+        </div>
+        <div class="login-pane" data-pane="qr" hidden>
+          <div class="qr-box">
+            <img id="qr-image" alt="登录二维码" hidden />
+            <div class="qr-placeholder" id="qr-placeholder">正在生成二维码…</div>
+          </div>
+          <p class="qr-status" id="qr-status">使用学习通 App 扫码</p>
+        </div>
+        <p class="form-error" id="login-error" role="alert"></p>
+        <footer class="modal-foot">
+          <button class="btn ghost" type="button" data-close-dialog>取消</button>
+          <button class="btn primary" id="btn-login-submit" type="submit">登录</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <!-- 考试选择 -->
+    <dialog class="modal" id="exam-dialog">
+      <form method="dialog" class="modal-body">
+        <header class="modal-head">
+          <h2 id="exam-title">选择考试</h2>
+          <button class="icon-btn" value="cancel" type="submit" aria-label="关闭">✕</button>
+        </header>
+        <div id="exam-list" class="exam-list"></div>
+        <p class="note" id="exam-note"></p>
+        <footer class="modal-foot">
+          <button class="btn ghost" value="cancel" type="submit">关闭</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <template id="tpl-searcher">
+      <div class="searcher">
+        <div class="searcher-head">
+          <span class="drag-index"></span>
+          <select class="searcher-type"></select>
+          <div class="searcher-actions">
+            <button class="icon-btn" type="button" data-move="-1" aria-label="上移">↑</button>
+            <button class="icon-btn" type="button" data-move="1" aria-label="下移">↓</button>
+            <button class="icon-btn danger" type="button" data-remove aria-label="删除">✕</button>
+          </div>
+        </div>
+        <div class="grid searcher-fields"></div>
+      </div>
+    </template>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <script src="app.js" defer></script>
   </body>
 </html>

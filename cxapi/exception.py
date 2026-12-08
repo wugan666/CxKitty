@@ -2,11 +2,11 @@ class APIError(Exception):
     "接口错误"
 
 
-class HandleCaptchaError(Exception):
+class HandleCaptchaError(APIError):
     "处理风控验证码时错误"
 
 
-class FaceDetectionError(Exception):
+class FaceDetectionError(APIError):
     def __str__(self):
         return super().__str__() or "人脸识别错误"
 

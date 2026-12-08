@@ -50,23 +50,26 @@ class ClassContainer:
         self.acc = acc
         self.classes = []
         for cla in classes_lst:
-            # 未知 bug
-            # 有些课程不存在`content`字段, 跳过处理
-            content = cla["content"]
-            if (course := content.get("course")) == None:
-                continue
-            # ORM
-            self.classes.append(
-                ClassModule(
-                    cpi=cla["cpi"],
-                    key=cla["key"],
-                    class_id=content["id"],
-                    state=ClassStatus(content["state"]),
-                    course_id=course["data"][0]["id"],
-                    name=course["data"][0]["name"],
-                    teacher_name=course["data"][0].get("teacherfactor", "未知"),
+            # 有些条目（如已归档或班级类条目）不存在 content/course 字段，跳过处理
+            try:
+                content = cla.get("content") or {}
+                course = content.get("course") or {}
+                course_data = (course.get("data") or [None])[0]
+                if not course_data:
+                    continue
+                self.classes.append(
+                    ClassModule(
+                        cpi=cla["cpi"],
+                        key=cla["key"],
+                        class_id=content["id"],
+                        state=ClassStatus(content["state"]),
+                        course_id=course_data["id"],
+                        name=course_data["name"],
+                        teacher_name=course_data.get("teacherfactor", "未知"),
+                    )
                 )
-            )
+            except (KeyError, TypeError, ValueError, AttributeError) as error:
+                self.logger.warning(f"忽略无法解析的课程条目 -> {error.__class__.__name__} {error}")
 
     def __len__(self) -> int:
         "获取课程数"

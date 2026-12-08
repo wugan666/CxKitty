@@ -7,6 +7,9 @@ proxy: auto
 concurrency:
   max_jobs: 8
   max_per_account: 3
+  video_lanes: 1
+  light_lanes: 2
+  scan_workers: 4
 
 session_path: "session/"
 log_path: "logs/"

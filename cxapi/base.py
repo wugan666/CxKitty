@@ -77,7 +77,8 @@ class QAQDtoBase:
         self.current_index = 0
 
     def __iter__(self):
-        self.fetch_all()  # 刷新题单缓存
+        if not getattr(self, "questions", None):
+            self.fetch_all()  # 尚未缓存时才拉取题单
         self.current_index = 0
         return self
 

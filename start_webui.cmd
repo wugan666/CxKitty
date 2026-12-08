@@ -23,6 +23,7 @@ set "MISSING_FILE="
 for %%F in (
     "webui.py"
     "main.py"
+    "course_runner.py"
     "config.py"
     "config.yml"
     "webui\index.html"

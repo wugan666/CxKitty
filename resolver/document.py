@@ -1,4 +1,6 @@
 import time
+
+import requests
 from typing import Callable
 
 from rich.console import Console, ConsoleOptions, RenderResult
@@ -77,7 +79,7 @@ class DocumentResolver:
 
         try:
             report_result = self.document_dto.report()
-        except APIError as e:
+        except (APIError, requests.RequestException, ValueError) as e:
             succeeded = False
             self._notify_progress(0, f"文档上报失败：{e}")
             msg_console.update(
@@ -100,7 +102,6 @@ class DocumentResolver:
                     border_style="green",
                 )
             )
-        time.sleep(1.0)
         return succeeded
 
 

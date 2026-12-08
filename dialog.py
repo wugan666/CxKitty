@@ -46,13 +46,15 @@ def logo(tui_ctx: Console) -> None:
 
 
 def accinfo(tui_ctx: Console, api: ChaoXingAPI) -> None:
-    "显示账号信息到终端"
+    "显示账号信息到终端 (按 mask_acc 配置打码)"
+    name = mask_name(api.acc.name) if config.MASKACC else api.acc.name
+    phone = mask_phone(api.acc.phone) if config.MASKACC else api.acc.phone
     tui_ctx.print(
         f"[green]账号已登录[/] "
         f"puid={api.acc.puid} "
-        f"姓名={api.acc.name} "
+        f"姓名={name} "
         f"性别={api.acc.sex.name} "
-        f"电话={api.acc.phone} "
+        f"电话={phone} "
         f"学校={api.acc.school} "
         f"学号={api.acc.stu_id}"
     )

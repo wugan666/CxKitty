@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 from pathlib import Path
 
 from cxapi.schema import QuestionModel
@@ -19,18 +20,20 @@ class SqliteSearcher(SearcherBase):
         rsp_field: str = "answer",
         table: str = "question",
     ) -> None:
-        self.db = sqlite3.connect(file_path)
+        # 允许跨线程使用，由实例锁串行化访问
+        self.db = sqlite3.connect(file_path, check_same_thread=False)
+        self._lock = threading.Lock()
         self.table = table
         self.req_field = req_field
         self.rsp_field = rsp_field
 
     def invoke(self, question: QuestionModel) -> SearcherResp:
         try:
-            cur = self.db.execute(
-                f"SELECT {self.req_field},{self.rsp_field} FROM {self.table} WHERE {self.req_field}=(?)",
-                (question.value,),
-            )
-            row = cur.fetchone()
+            with self._lock:
+                row = self.db.execute(
+                    f"SELECT {self.req_field},{self.rsp_field} FROM {self.table} WHERE {self.req_field}=(?)",
+                    (question.value,),
+                ).fetchone()
             if row is None:
                 return SearcherResp(-404, "题目未匹配", self, question.value, None)
             q, a = row

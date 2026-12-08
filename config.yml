@@ -18,6 +18,12 @@ concurrency:
   max_jobs: 8
   # 单个账号同时运行的课程任务上限
   max_per_account: 3
+  # 单门课程内同时播放的视频数 (1 最稳妥；调高可加速但风控风险随之增加)
+  video_lanes: 1
+  # 单门课程内与视频并行处理的文档/章节测验数
+  light_lanes: 2
+  # 扫描章节任务点时的并发请求数
+  scan_workers: 4
 # 会话存档路径
 session_path: "session/"
 # 日志文件路径

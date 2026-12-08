@@ -221,7 +221,17 @@ class ChapterContainer:
                     )
                     continue
                 point_type = point["module"]
-                json_data = json.loads(point["data"])
+                try:
+                    json_data = json.loads(point.get("data") or "{}")
+                except json.JSONDecodeError:
+                    self.logger.warning(f"({card_index}, {point_index}) 任务点 data 无法解析，已跳过")
+                    continue
+                if point_type in ("insertvideo", "insertdoc") and "objectid" not in json_data:
+                    self.logger.warning(f"({card_index}, {point_index}) 任务点缺少 objectid，已跳过")
+                    continue
+                if point_type == "work" and not ("workid" in json_data and "_jobid" in json_data):
+                    self.logger.warning(f"({card_index}, {point_index}) 测验任务点缺少 workid，已跳过")
+                    continue
                 # 进行分类讨论任务点类型并做 ORM
                 match point_type:
                     case "insertvideo":

@@ -33,8 +33,7 @@ EXPORT_PATH = Path(conf.get("export_path") or "export")
 FACE_PATH = Path(conf.get("face_image_path") or "faces")
 
 # 创建导出目录
-if not EXPORT_PATH.exists():
-    EXPORT_PATH.mkdir(parents=True)
+EXPORT_PATH.mkdir(parents=True, exist_ok=True)
 
 # 基本配置
 MULTI_SESS: bool = conf.get("multi_session", True)
@@ -45,12 +44,27 @@ FETCH_UPLOADED_FACE: bool = conf.get("fetch_uploaded_face", True)
 PROXY: str | None = conf.get("proxy", "auto")
 
 # WebUI 多账号、多课程并发限制
-CONCURRENCY = _section("concurrency", {"max_jobs": 8, "max_per_account": 3})
-MAX_CONCURRENT_JOBS: int = max(1, int(CONCURRENCY.get("max_jobs", 8)))
-MAX_CONCURRENT_PER_ACCOUNT: int = max(
-    1,
-    min(MAX_CONCURRENT_JOBS, int(CONCURRENCY.get("max_per_account", 3))),
+CONCURRENCY = _section(
+    "concurrency",
+    {"max_jobs": 8, "max_per_account": 3, "video_lanes": 1, "light_lanes": 2, "scan_workers": 4},
 )
+
+
+def _positive(value, default: int, maximum: int = 64) -> int:
+    try:
+        return max(1, min(maximum, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+MAX_CONCURRENT_JOBS: int = _positive(CONCURRENCY.get("max_jobs"), 8)
+MAX_CONCURRENT_PER_ACCOUNT: int = min(
+    MAX_CONCURRENT_JOBS, _positive(CONCURRENCY.get("max_per_account"), 3)
+)
+# 单门课程内部并行：视频通道数、文档/测验通道数、章节扫描并发数
+VIDEO_LANES: int = _positive(CONCURRENCY.get("video_lanes"), 1, 8)
+LIGHT_LANES: int = _positive(CONCURRENCY.get("light_lanes"), 2, 8)
+SCAN_WORKERS: int = _positive(CONCURRENCY.get("scan_workers"), 4, 16)
 
 # 任务配置
 WORK = _section(

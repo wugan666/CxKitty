@@ -8,6 +8,8 @@ binaries = []
 hiddenimports = [
     "main",
     "config",
+    "course_runner",
+    "runtime_progress",
     "Crypto.Cipher.AES",
     "Crypto.Cipher._raw_aes",
     "Crypto.Cipher._raw_cbc",

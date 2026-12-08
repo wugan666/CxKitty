@@ -1,5 +1,7 @@
 import math
 import time
+
+import requests
 from typing import Callable
 
 from rich.align import Align
@@ -88,14 +90,19 @@ class MediaPlayResolver:
         yield self.tui_ctx
 
     def execute(self) -> bool:
-        """执行自动接管逻辑"""
-        report_counter = float(self.report_rate)
-        playing_time = min(float(self.duration), float(getattr(self.media_dto, "start_time", 0)))
+        """执行自动接管逻辑
+
+        播放进度按真实流逝时间 (monotonic) × 倍速推进，网络耗时不会造成进度漂移；
+        每 ``report_rate`` 秒 (播放时间) 上报一次，失败时指数退避后立即重试。
+        """
+        start_time = min(float(self.duration), float(getattr(self.media_dto, "start_time", 0)))
+        playing_time = start_time
+        last_report = start_time
         consecutive_failures = 0
         final_reports = 0
-        max_iterations = (
-            math.ceil(self.duration / self.speed) + MAX_REPORT_FAILURES + MAX_FINAL_REPORTS + 2
-        )
+        retry_at = 0.0
+        # 安全上限：正常播放所需时间的 2 倍 + 10 分钟
+        deadline = time.monotonic() + (self.duration - start_time) / self.speed * 2 + 600
         progress = Progress()
         info = Layout()
         self.tui_ctx.split_column(
@@ -112,7 +119,7 @@ class MediaPlayResolver:
         def _update_bar():
             "更新进度条"
             display_time = min(self.duration, int(playing_time))
-            report_wait = max(0, math.ceil(self.report_rate - report_counter))
+            report_wait = max(0, math.ceil((self.report_rate - (playing_time - last_report)) / self.speed))
             progress.update(
                 bar,
                 completed=min(playing_time, self.duration),
@@ -122,33 +129,36 @@ class MediaPlayResolver:
                 ),
             )
 
-        self.logger.info(f"开始播放 倍速=x{self.speed} 汇报率={self.report_rate}s [{self.media_dto}]")
-        for _ in range(max_iterations):
-            if report_counter >= self.report_rate or playing_time >= self.duration:
-                report_counter = 0.0
+        self.logger.info(
+            f"开始播放 倍速=x{self.speed} 汇报率={self.report_rate}s 起点={int(start_time)}s [{self.media_dto}]"
+        )
+        anchor_clock = time.monotonic()
+        anchor_play = playing_time
+        force_report = True  # 开始时先上报一次
+        while time.monotonic() < deadline:
+            now = time.monotonic()
+            playing_time = min(float(self.duration), anchor_play + (now - anchor_clock) * self.speed)
+            due = force_report or playing_time - last_report >= self.report_rate or playing_time >= self.duration
+            if due and now >= retry_at:
+                force_report = False
                 report_time = min(self.duration, int(playing_time))
                 try:
                     report_result = self.media_dto.play_report(report_time)
-                except APIError as error:
+                except (APIError, requests.RequestException, ValueError) as error:
                     consecutive_failures += 1
                     self._notify_progress(report_time, f"视频进度上报失败：{error}")
-                    info.update(
-                        Panel(
-                            str(error),
-                            title="上报失败",
-                            border_style="red",
-                        )
-                    )
+                    info.update(Panel(str(error), title="上报失败", border_style="red"))
                     if consecutive_failures >= MAX_REPORT_FAILURES:
                         raise APIError(f"视频连续上报失败 {consecutive_failures} 次，停止任务") from error
-                    delay = min(2 ** (consecutive_failures - 1), MAX_REPORT_BACKOFF)
+                    delay = min(2 ** consecutive_failures, MAX_REPORT_BACKOFF)
                     self.logger.warning(
-                        f"视频上报失败，{delay:g}s 后继续 "
+                        f"视频上报失败，{delay:g}s 后重试 "
                         f"({consecutive_failures}/{MAX_REPORT_FAILURES}): {error}"
                     )
-                    time.sleep(delay)
+                    retry_at = time.monotonic() + delay
                 else:
                     consecutive_failures = 0
+                    last_report = float(report_time)
                     self._notify_progress(report_time, "视频进度已上报")
                     info.update(
                         Panel(
@@ -159,21 +169,16 @@ class MediaPlayResolver:
                     )
                     if report_result.get("isPassed") is True:
                         playing_time = float(self.duration)
-                        self._notify_progress(
-                            self.duration,
-                            "视频任务已完成",
-                            counter_increment=1,
-                        )
+                        self._notify_progress(self.duration, "视频任务已完成", counter_increment=1)
                         self.logger.info("播放完毕")
                         _update_bar()
                         info.update(
                             Panel(
-                                Align.center("OHHHHHHHH", vertical="middle"),
+                                Align.center("播放完毕", vertical="middle"),
                                 title="播放完毕",
                                 border_style="green",
                             )
                         )
-                        time.sleep(5.0)
                         return True
                     if playing_time >= self.duration:
                         final_reports += 1
@@ -181,12 +186,12 @@ class MediaPlayResolver:
                             self.logger.warning(f"视频已到结束进度，但平台连续 {final_reports} 次未确认完成")
                             self._notify_progress(self.duration, "视频已播放结束，但平台未确认完成")
                             return False
-                        time.sleep(min(5.0, float(self.report_rate)))
+                        retry_at = time.monotonic() + min(5.0, float(self.report_rate))
 
-            playing_time = min(float(self.duration), playing_time + self.speed)
-            report_counter += self.speed
             _update_bar()
-            time.sleep(1.0)
+            self._notify_progress(int(playing_time), "视频播放中")
+            # 对齐到下一个整秒播放刻度，避免累计误差
+            time.sleep(max(0.05, 1.0 - ((time.monotonic() - anchor_clock) % 1.0)))
 
         self._notify_progress(int(playing_time), "视频播放达到安全上限")
         raise APIError("视频播放循环达到安全上限，停止任务")

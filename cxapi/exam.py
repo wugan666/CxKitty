@@ -1,6 +1,7 @@
 import json
 import random
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -64,6 +65,17 @@ API_SUBMIT_ANSWER = "https://mooc1.chaoxing.com/exam-ans/exam/test/reVersionSubm
 
 # API-获取答题卡状态
 API_ANSWER_SHEET = "https://mooc1-api.chaoxing.com/exam-ans/exam/phone/loadAnswerStatic"
+
+# 答题卡仅用于 TUI 展示，限制拉取频率，避免每道题额外发出两次请求
+ANSWER_SHEET_TTL = 20.0
+
+
+def _flag_input(html: BeautifulSoup, input_id: str) -> bool:
+    """解析 ``<input value="0/1/true/false">`` 形式的开关；缺失或为 0/false 视为关闭。"""
+    node = html.select_one(f"input#{input_id}")
+    if node is None:
+        return False
+    return str(node.get("value", "")).strip().lower() not in ("", "0", "false", "null", "none")
 
 
 def parse_question(question_node: Tag) -> QuestionModel:
@@ -287,6 +299,8 @@ class ExamDto(QAQDtoBase):
         self.captcha_validate = ""
 
         self.tui_ctx = Layout(name="Exam")
+        self._answer_sheet: dict = {}
+        self._sheet_fetched_at = float("-inf")
 
         super().__init__()
 
@@ -300,8 +314,16 @@ class ExamDto(QAQDtoBase):
         self.current_index = 0  # 复位索引计数器
         return self
 
-    def refresh_tui(self) -> None:
-        answer_sheet = self.get_answer_sheet()
+    def refresh_tui(self, force: bool = False) -> None:
+        """刷新考试 TUI；答题卡最多每 ANSWER_SHEET_TTL 秒拉取一次，失败不影响答题。"""
+        now = time.monotonic()
+        if force or now - self._sheet_fetched_at >= ANSWER_SHEET_TTL:
+            try:
+                self._answer_sheet = self.get_answer_sheet()
+                self._sheet_fetched_at = now
+            except Exception as error:
+                self.logger.warning(f"获取答题卡失败 -> {error.__class__.__name__} {error}")
+        answer_sheet = self._answer_sheet
         self.tui_ctx.update(
             Group(
                 Text("考试标题：", end="", style="bold green"),
@@ -399,10 +421,12 @@ class ExamDto(QAQDtoBase):
         self.monitor_enc = html.select_one("input#monitorEnc")["value"]
         self.title = html.select_one("span.overHidden2").text
         js_code = html.body.select_one("script").text
-        self.need_code = bool(re.search(r"var *needcode *= *(\d+);", js_code).group(1))
-        self.need_face = bool(html.select_one("input#faceRecognitionCompare")["value"])
-        self.need_captcha = bool(html.select_one("input#captchaCheck")["value"])
-        self.captcha_id = html.select_one("input#captchaCaptchaId")["value"]
+        need_code = re.search(r"var *needcode *= *(\d+);", js_code)
+        self.need_code = bool(need_code) and need_code.group(1) not in ("", "0")
+        self.need_face = _flag_input(html, "faceRecognitionCompare")
+        self.need_captcha = _flag_input(html, "captchaCheck")
+        captcha_input = html.select_one("input#captchaCaptchaId")
+        self.captcha_id = captcha_input.get("value", "") if captcha_input else ""
         self.logger.info(f"获取考试成功 [{self.title}(I.{self.exam_id})]")
 
         # 解决人脸识别
@@ -557,10 +581,15 @@ class ExamDto(QAQDtoBase):
         sheet = {}
         # 遍历父节点 (题型)
         for sheet_father_node in html.select("ul"):
-            type_name = re.search(
-                r"[一二三四五六七八九].*、 *(?P<type_name>\S+)",
-                sheet_father_node.select_one("h4.cardTit").text,
-            ).group("type_name")
+            title_node = sheet_father_node.select_one("h4.cardTit")
+            type_match = (
+                re.search(r"[一二三四五六七八九].*、 *(?P<type_name>\S+)", title_node.text)
+                if title_node
+                else None
+            )
+            if type_match is None:
+                continue
+            type_name = type_match.group("type_name")
             # 遍历子节点 (题号+状态)
             sheet_son = {}
             for sheet_son_node in sheet_father_node.select("li"):
@@ -837,7 +866,7 @@ class ExamDto(QAQDtoBase):
             type=QuestionsExportType.Exam,
             questions=self.fetch_all(),
         )
-        self.logger.info(f"导出全部试题 ({format}) [{self.title}(I.{self.exam_id})]")
+        self.logger.info(f"导出全部试题 ({format_or_path}) [{self.title}(I.{self.exam_id})]")
         if isinstance(format_or_path, Path):
             # 按路径导出
             with format_or_path.open("w", encoding="utf8") as fp:

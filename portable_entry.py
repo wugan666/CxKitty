@@ -32,7 +32,7 @@ def _run_webui() -> None:
     from webui import parse_args, serve
 
     arguments = parse_args()
-    serve(arguments.host, arguments.port, open_browser=arguments.open)
+    serve(arguments.host, arguments.port, open_browser=arguments.open, token=arguments.token)
 
 
 if __name__ == "__main__":
