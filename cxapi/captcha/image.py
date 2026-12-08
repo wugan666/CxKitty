@@ -10,7 +10,7 @@ import numpy as np
 from logger import Logger
 
 from ..exception import HandleCaptchaError
-from ..session import SessionWraper
+from ..session import SessionWrapper
 from ..utils import get_ts
 
 # 获取验证码时间戳
@@ -73,7 +73,7 @@ class ImageCaptchaDto:
     """图形验证码Dto"""
 
     logger: Logger  # 日志记录器
-    session: SessionWraper
+    session: SessionWrapper
 
     captcha_id: str
     type: ImageCaptchaType
@@ -87,7 +87,7 @@ class ImageCaptchaDto:
 
     def __init__(
         self,
-        session: SessionWraper,
+        session: SessionWrapper,
         captcha_id: str,
         type: ImageCaptchaType,
         referer: str,
@@ -97,7 +97,7 @@ class ImageCaptchaDto:
         """_summary_
 
         Args:
-            session (SessionWraper): 会话对象
+            session (SessionWrapper): 会话对象
             captcha_id (str): 验证码captchaId
             type (ImageCaptchaType): 验证码类型
             referer (str): 验证码页面来源 url

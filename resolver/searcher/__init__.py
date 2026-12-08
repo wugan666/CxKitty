@@ -34,7 +34,7 @@ class SearcherBase:
         raise NotImplementedError
 
 
-class MultiSearcherWraper:
+class MultiSearcherWrapper:
     """搜索器封装
     可用于多搜索器同时搜索
     """
@@ -70,4 +70,4 @@ class MultiSearcherWraper:
         return result
 
 
-__all__ = ["SearcherResp", "SearcherBase", "MultiSearcherWraper"]
+__all__ = ["SearcherResp", "SearcherBase", "MultiSearcherWrapper"]

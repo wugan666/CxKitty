@@ -1,15 +1,23 @@
+import hashlib
+import os
 import random
 import secrets
 import time
 import urllib.parse
-import hashlib
 from math import floor
 from typing import Literal
 
-# API 环境参数
-IMEI = secrets.token_hex(16)  # 设备uuid 生成随机即可
-ANDROID_VERSION = f"Android {random.randint(9, 12)}"  # 安卓版本
-MODEL = f"MI{random.randint(10, 12)}"  # 设备型号
+# API 环境参数。同一账号的并发任务使用稳定设备指纹，避免表现成多台随机设备。
+_account_identity = os.environ.get("CXKITTY_ACCOUNT_KEY") or os.environ.get("CXKITTY_ACCOUNT_INDEX")
+if _account_identity is None:
+    IMEI = secrets.token_hex(16)
+    ANDROID_VERSION = f"Android {random.randint(9, 12)}"
+    MODEL = f"MI{random.randint(10, 12)}"
+else:
+    _device_digest = hashlib.sha256(f"CxKitty:{_account_identity}".encode()).hexdigest()
+    IMEI = _device_digest[:32]
+    ANDROID_VERSION = f"Android {9 + int(_device_digest[32:34], 16) % 4}"
+    MODEL = f"MI{10 + int(_device_digest[34:36], 16) % 3}"
 LOCALE = "zh_CN"  # 语言标识
 VERSION = "6.3.9"  # 版本名
 BUILD = "10824_250"  # 构建id

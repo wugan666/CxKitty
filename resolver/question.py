@@ -1,4 +1,5 @@
 import difflib
+import os
 import random
 import re
 import secrets
@@ -21,22 +22,26 @@ from rich.text import Text
 import config
 from cxapi.base import QAQDtoBase
 from cxapi.exception import APIError
-from cxapi.schema import QuestionModel, QuestionsExportSchema, QuestionsExportType, QuestionType
+from cxapi.schema import (
+    QuestionModel,
+    QuestionsExportSchema,
+    QuestionsExportType,
+    QuestionType,
+)
 from logger import Logger
 
-from .searcher import MultiSearcherWraper, SearcherResp
-
+from .searcher import MultiSearcherWrapper, SearcherResp
 from .searcher.json import JsonFileSearcher
 from .searcher.openai import OpenAISearcher
 from .searcher.restapi import (
     CxSearcher,
     EnncySearcher,
-    RestApiSearcher,
-    TiKuHaiSearcher,
-    LyCk6Searcher,
-    MukeSearcher,
     JsonApiSearcher,
     LemonSearcher,
+    LyCk6Searcher,
+    MukeSearcher,
+    RestApiSearcher,
+    TiKuHaiSearcher,
 )
 from .searcher.sqlite import SqliteSearcher
 
@@ -57,24 +62,24 @@ SEARCHERS = {
 
 
 @lru_cache(maxsize=128)
-def load_searcher() -> MultiSearcherWraper:
+def load_searcher() -> MultiSearcherWrapper:
     """加载搜索器实例 缓存最终加载结果
     Returns:
-        MultiSearcherWraper: 多搜索器封装
+        MultiSearcherWrapper: 多搜索器封装
     """
-    searcher = MultiSearcherWraper()
+    searcher = MultiSearcherWrapper()
     # 检查题库后端配置
     if not config.SEARCHERS:
         raise AttributeError("请先配置题库后端再运行，如不需要使用答题功能请修改config.yml进行关闭。")
     # 按需实例化并添加搜索器
     for searcher_conf in config.SEARCHERS:
-        typename = searcher_conf["type"]
+        searcher_options = searcher_conf.copy()
+        typename = searcher_options.pop("type")
         typename = typename[0].upper() + typename[1:]
         if typename not in SEARCHERS:
             raise AttributeError(f'Searcher "{typename}" not found')
-        del searcher_conf["type"]
         # 动态加载搜索器类
-        searcher.add(SEARCHERS[typename](**searcher_conf))
+        searcher.add(SEARCHERS[typename](**searcher_options))
 
     return searcher
 
@@ -155,7 +160,7 @@ class QuestionResolver:
     用于 拉取-搜索-填充-提交 工作流的自动接管
     """
 
-    searcher: MultiSearcherWraper  # 搜索器
+    searcher: MultiSearcherWrapper  # 搜索器
     logger: Logger  # 日志记录器
     exam_dto: QAQDtoBase  # 实例化的答题接口对象
     enable_fallback_save: bool  # 是否失败时保存
@@ -169,6 +174,7 @@ class QuestionResolver:
     mistakes: list[tuple[QuestionModel, str]]  # 答错题列表
     completed_cnt: int  # 已答题计数
     incompleted_cnt: int  # 未答题计数
+    submit_failed_cnt: int  # 提交失败计数
     finish_flag: bool  # 答题完毕标志
 
     def __init__(
@@ -179,6 +185,7 @@ class QuestionResolver:
         persubmit_delay: float = 1.0,
         auto_final_submit: bool = True,
         cb_confirm_submit: Callable[[int, int, list, QAQDtoBase], bool] = None,
+        progress_callback: Callable[..., None] | None = None,
     ) -> None:
         """constructor
         Args:
@@ -188,6 +195,7 @@ class QuestionResolver:
             persubmit_delay: 每次提交的延迟
             auto_final_submit: 是否自动交卷
             cb_confirm_submit： 交卷确认回调函数(completed_cnt, incompleted_cnt, mistakes, exam_dto)
+            progress_callback: 可选的结构化进度回调
         """
         self.logger = Logger("QuestionResolver")
         self.exam_dto = exam_dto
@@ -196,13 +204,41 @@ class QuestionResolver:
         self.persubmit_delay = persubmit_delay
         self.auto_final_submit = auto_final_submit
         self.cb_confirm_submit = cb_confirm_submit
+        self.progress_callback = progress_callback
         self.searcher = load_searcher()  # 从配置文件加载搜索器
 
         self.tui_ctx = Layout(name="Resolver")  # 当前类所属 TUI 的 ctx
         self.mistakes = []
         self.completed_cnt = 0
         self.incompleted_cnt = 0
+        self.submit_failed_cnt = 0
         self.finish_flag = False
+
+    def _notify_progress(
+        self,
+        current: int,
+        total: int,
+        message: str,
+        *,
+        counter_increment: int = 0,
+    ) -> None:
+        if self.progress_callback is None:
+            return
+        try:
+            percent = round(current * 100.0 / total, 2) if total > 0 else 0.0
+            self.progress_callback(
+                task_type="question",
+                title=self.exam_dto.title,
+                current=current,
+                total=total,
+                percent=percent,
+                unit="题",
+                message=message,
+                counter="questions" if counter_increment else None,
+                counter_increment=counter_increment,
+            )
+        except Exception:
+            return
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         yield self.tui_ctx
@@ -214,7 +250,10 @@ class QuestionResolver:
         for result in search_results:
             if result.code != 0 or result.answer is None:
                 continue
-            search_answer = result.answer.strip()
+            if isinstance(result.answer, list):
+                search_answer = "#".join(str(item).strip() for item in result.answer)
+            else:
+                search_answer = str(result.answer).strip()
             match question.type:
                 case QuestionType.单选题:
                     for k, v in question.options.items():
@@ -225,11 +264,11 @@ class QuestionResolver:
                 case QuestionType.判断题:
                     if re.search(r"(错|否|错误|false|×)", search_answer):
                         question.answer = False
-                        self.logger.debug(f"判断题命中 true")
+                        self.logger.debug("判断题命中 false")
                         return True
                     elif re.search(r"(对|是|正确|true|√)", search_answer):
                         question.answer = True
-                        self.logger.debug(f"判断题命中 false")
+                        self.logger.debug("判断题命中 true")
                         return True
                 case QuestionType.多选题:
                     option_lst = []
@@ -272,6 +311,7 @@ class QuestionResolver:
                         secrets.token_urlsafe() for _ in range(len(question.options))
                     ]
                     self.logger.warning(f"填空题 fuzzer 填充 {question}")
+                    return True
                 case _:
                     self.logger.warning(f"不支持 fuzzer 填充 {question}")
                     return False
@@ -301,7 +341,8 @@ class QuestionResolver:
             type=QuestionsExportType.Mistakes,
             questions=[q for q, a in self.mistakes],
         )
-        export_path = config.EXPORT_PATH / f"mistakes_{int(time.time())}.json"
+        run_id = re.sub(r"[^A-Za-z0-9_-]", "_", os.environ.get("CXKITTY_RUN_ID", str(os.getpid())))
+        export_path = config.EXPORT_PATH / f"mistakes_{int(time.time())}_{run_id}.json"
         with export_path.open("w", encoding="utf8") as fp:
             fp.write(schema.to_json(ensure_ascii=False, separators=(",", ":")))
 
@@ -310,9 +351,12 @@ class QuestionResolver:
         self.cb_confirm_submit = cb
         return cb
 
-    def execute(self) -> None:
+    def execute(self) -> bool:
         """执行自动接管逻辑"""
         self.logger.info(f"开始完成试题 {self.exam_dto}")
+        known_total = len(getattr(self.exam_dto, "questions", []) or [])
+        processed_questions = 0
+        self._notify_progress(0, known_total, "答题任务已开始")
         msg_console = Layout(name="Message", size=9)  # 信息显示窗口
 
         # 答题可视化信息表格
@@ -344,6 +388,7 @@ class QuestionResolver:
         refresh_title()
         # 迭代答题接口, 遍历所有题目
         for index, question in self.exam_dto:
+            processed_questions = index + 1
             # 调用搜索器
             results = self.searcher.invoke(question)
 
@@ -357,56 +402,82 @@ class QuestionResolver:
 
             # 填充选项
             status = self.fill(question, results)
+            submit_error = None
+            # 未匹配答案时不提交，避免用空答案覆盖已有作答。
+            if status:
+                time.sleep(self.persubmit_delay)
+                try:
+                    result = self.exam_dto.submit(index=index, question=question)
+                except Exception as error:
+                    submit_error = error
+                    self.submit_failed_cnt += 1
+                    self.logger.warning(
+                        f"题目提交失败 -> {error.__class__.__name__} {error} " f"[{self.exam_dto}]"
+                    )
+                    msg_console.update(
+                        Panel(
+                            f"{error.__class__.__name__} {error}",
+                            title="提交失败！",
+                            border_style="red",
+                        )
+                    )
+                else:
+                    self.logger.info(f"提交成功 [{self.exam_dto}]")
+                    msg_console.update(
+                        Panel(
+                            JSON.from_data(result, ensure_ascii=False),
+                            title="题目提交成功 QwQ！",
+                            border_style="green",
+                        )
+                    )
+
+            # 只有答案已匹配且提交明确成功时，才计入完成。
+            if status and submit_error is None:
+                self.completed_cnt += 1
+                answer_display = f"[green]{question.answer}"
+            else:
+                self.incompleted_cnt += 1
+                failure_reasons = []
+                if not status:
+                    failure_reasons.append("/".join(str(item.answer) for item in results))
+                if submit_error is not None:
+                    failure_reasons.append(
+                        f"提交失败: {submit_error.__class__.__name__} {submit_error}"
+                    )
+                self.mistakes.append((question, "; ".join(filter(None, failure_reasons))))
+                answer_display = "[red]提交失败" if submit_error else "[red]未匹配"
+
             tb.push_row(
                 f"[green]{index + 1}[/] ({question.id})",
                 question.type.name,
                 question.value,
-                (f"[green]{question.answer}" if status else "[red]未匹配"),
+                answer_display,
             )
-
-            # 记录错题
-            if status == False:
-                self.incompleted_cnt += 1
-                self.mistakes.append((question, "/".join(str(result.answer) for result in results)))
-            else:
-                self.completed_cnt += 1
             refresh_title()
-
-            # 单题提交
-            time.sleep(self.persubmit_delay)  # 提交延迟
-            try:
-                result = self.exam_dto.submit(index=index, question=question)
-            except APIError as e:
-                self.logger.warning(
-                    f"题目提交失败 -> {e.__class__.__name__} {e.__str__()} " f"[{self.exam_dto}]"
-                )
-                msg_console.update(
-                    Panel(
-                        f"{e.__class__.__name__} {e.__str__()}", title="提交失败！", border_style="red"
-                    )
-                )
-            else:
-                self.logger.info(f"提交成功 [{self.exam_dto}]")
-                msg_console.update(
-                    Panel(
-                        JSON.from_data(result, ensure_ascii=False),
-                        title="题目提交成功 QwQ！",
-                        border_style="green",
-                    )
-                )
+            self._notify_progress(
+                processed_questions,
+                known_total,
+                f"已处理第 {processed_questions} 题",
+                counter_increment=1,
+            )
             time.sleep(1.0)
 
         # 答题完毕处理
         self.finish_flag = True
 
         # 没有错误
-        if self.incompleted_cnt == 0:
+        if self.incompleted_cnt == 0 and self.submit_failed_cnt == 0:
             refresh_title()
             tb.border_style = "green"
 
             # 不自动交卷, 即退出工作流
             if not self.auto_final_submit:
-                return
+                self._notify_progress(
+                    processed_questions,
+                    known_total or processed_questions,
+                    "答题任务已完成",
+                )
+                return True
 
             # 交卷确认不通过, 即退出工作流
             if self.cb_confirm_submit is not None:
@@ -416,12 +487,22 @@ class QuestionResolver:
                     self.mistakes,
                     self.exam_dto,
                 ):
-                    return
+                    self._notify_progress(
+                        processed_questions,
+                        known_total or processed_questions,
+                        "答题完成，已取消交卷",
+                    )
+                    return False
 
             # 提交试题
             try:
                 result = self.exam_dto.final_submit()
             except APIError as e:
+                self._notify_progress(
+                    processed_questions,
+                    known_total or processed_questions,
+                    f"试题交卷失败：{e}",
+                )
                 self.logger.warning(
                     f"试题交卷失败 -> {e.__class__.__name__} {e.__str__()} [{self.exam_dto}]"
                 )
@@ -432,7 +513,13 @@ class QuestionResolver:
                         border_style="red",
                     )
                 )
+                return False
             else:
+                self._notify_progress(
+                    processed_questions,
+                    known_total or processed_questions,
+                    "答题与交卷已完成",
+                )
                 self.logger.info(f"交卷成功 [{self.exam_dto}]")
                 msg_console.update(
                     Panel(
@@ -441,6 +528,7 @@ class QuestionResolver:
                         border_style="green",
                     )
                 )
+                return True
 
         # 存在错误
         else:
@@ -488,7 +576,13 @@ class QuestionResolver:
                         )
                     )
 
+        self._notify_progress(
+            processed_questions,
+            known_total or processed_questions,
+            f"答题任务结束，未完成 {self.incompleted_cnt} 题",
+        )
         time.sleep(5.0)
+        return False
 
 
 __all__ = ["QuestionResolver"]

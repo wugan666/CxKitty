@@ -26,6 +26,7 @@ class PointVideoDto(TaskPointBase):
     otherInfo: str
     title: str  # 视频标题
     rt: float
+    start_time: int
 
     def __init__(self, object_id: str, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -54,14 +55,16 @@ class PointVideoDto(TaskPointBase):
                 self.job_id = jobid
                 self.otherInfo = point["otherInfo"]
                 self.rt = float(point["property"].get("rt", 0.9))
+                raw_start_time = point.get("playTime", point.get("headOffset", 0)) or 0
+                self.start_time = max(0, int(float(raw_start_time)))
                 self.logger.info("解析Attachment成功")
                 return point.get("isPassed") in (False, None)  # 判断是否已完成
             # 非任务点视频不需要完成
-            self.logger.info(f"不存在任务已忽略")
+            self.logger.info("不存在任务已忽略")
             return False
-        except Exception:
+        except (KeyError, TypeError, ValueError) as error:
             self.logger.error("解析Attachment失败")
-            raise RuntimeError("解析视频Attachment出错")
+            raise RuntimeError("解析视频Attachment出错") from error
 
     def fetch(self) -> bool:
         """拉取视频"""
@@ -75,16 +78,18 @@ class PointVideoDto(TaskPointBase):
         )
         resp.raise_for_status()
         json_content = resp.json()
-        self.dtoken = json_content["dtoken"]
-        self.duration = json_content["duration"]
-        self.title = json_content["filename"]
-        self.logger.debug(f"视频 schema: {json_content}")
-        if json_content.get("status") == "success":
-            self.logger.info(f"拉取成功 {self}")
-            return True
-        else:
-            self.logger.info(f"拉取失败")
+        if not isinstance(json_content, dict) or json_content.get("status") != "success":
+            self.logger.info("拉取失败")
             return False
+        try:
+            self.dtoken = json_content["dtoken"]
+            self.duration = int(json_content["duration"])
+            self.title = json_content["filename"]
+        except (KeyError, TypeError, ValueError) as error:
+            raise APIError("视频资源响应格式错误") from error
+        self.logger.debug(f"视频 schema: {json_content}")
+        self.logger.info(f"拉取成功 {self}")
+        return True
 
     def play_report(self, playing_time: int) -> dict:
         """播放进度上报

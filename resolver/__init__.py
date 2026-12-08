@@ -1,3 +1,3 @@
-from .question import QuestionResolver
+from .document import DocumentResolver
 from .media import MediaPlayResolver
-from .document import DocumetResolver
+from .question import QuestionResolver

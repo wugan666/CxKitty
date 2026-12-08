@@ -10,16 +10,27 @@ CONFIG_FILE = os.environ.get("CXKITTY_CONFIG", "config.yml")
 
 try:
     with open(CONFIG_FILE, "r", encoding="utf8") as fp:
-        conf: dict = yaml.load(fp, yaml.FullLoader)
+        conf = yaml.safe_load(fp) or {}
 except FileNotFoundError:
     conf = {}
     warnings.warn(f"Config file not found: {CONFIG_FILE}", RuntimeWarning)
 
+if not isinstance(conf, dict):
+    raise ValueError(f"配置文件根节点必须是映射: {CONFIG_FILE}")
+
+
+def _section(name: str, defaults: dict) -> dict:
+    value = conf.get(name, {})
+    if not isinstance(value, dict):
+        raise ValueError(f"配置项 {name} 必须是映射")
+    return {**defaults, **value}
+
+
 # 路径配置
-SESSIONS_PATH = Path(conf.get("session_path", "session"))
-LOGS_PATH = Path(conf.get("log_path", "logs"))
-EXPORT_PATH = Path(conf.get("export_path"))
-FACE_PATH = Path(conf.get("face_image_path"))
+SESSIONS_PATH = Path(conf.get("session_path") or "session")
+LOGS_PATH = Path(conf.get("log_path") or "logs")
+EXPORT_PATH = Path(conf.get("export_path") or "export")
+FACE_PATH = Path(conf.get("face_image_path") or "faces")
 
 # 创建导出目录
 if not EXPORT_PATH.exists():
@@ -27,15 +38,28 @@ if not EXPORT_PATH.exists():
 
 # 基本配置
 MULTI_SESS: bool = conf.get("multi_session", True)
-TUI_MAX_HEIGHT: int = conf.get("tui_max_height", 25)
+TUI_MAX_HEIGHT: int | None = conf.get("tui_max_height", 25)
 MASKACC: bool = conf.get("mask_acc", True)
 FETCH_UPLOADED_FACE: bool = conf.get("fetch_uploaded_face", True)
+# 学习通请求代理；默认自动检测本地混合端口，不读取系统代理。
+PROXY: str | None = conf.get("proxy", "auto")
+
+# WebUI 多账号、多课程并发限制
+CONCURRENCY = _section("concurrency", {"max_jobs": 8, "max_per_account": 3})
+MAX_CONCURRENT_JOBS: int = max(1, int(CONCURRENCY.get("max_jobs", 8)))
+MAX_CONCURRENT_PER_ACCOUNT: int = max(
+    1,
+    min(MAX_CONCURRENT_JOBS, int(CONCURRENCY.get("max_per_account", 3))),
+)
 
 # 任务配置
-WORK: dict = conf.get("work", {})
-VIDEO: dict = conf.get("video", {})
-DOCUMENT: dict = conf.get("document", {})
-EXAM: dict = conf.get("exam", {})
+WORK = _section(
+    "work",
+    {"enable": True, "export": False, "wait": 15, "fallback_fuzzer": False, "fallback_save": True},
+)
+VIDEO = _section("video", {"enable": True, "wait": 15, "speed": 1.0, "report_rate": 58})
+DOCUMENT = _section("document", {"enable": True, "wait": 15})
+EXAM = _section("exam", {"fallback_fuzzer": False, "persubmit_delay": 15, "confirm_submit": True})
 
 # 任务使能配置
 WORK_EN: bool = WORK.get("enable", True)
@@ -48,4 +72,8 @@ VIDEO_WAIT: int = VIDEO.get("wait", 15)
 DOCUMENT_WAIT: int = DOCUMENT.get("wait", 15)
 
 # 搜索器配置
-SEARCHERS: list = conf.get("searchers", [])
+SEARCHERS = conf.get("searchers", [])
+if SEARCHERS is None:
+    SEARCHERS = []
+if not isinstance(SEARCHERS, list):
+    raise ValueError("配置项 searchers 必须是列表")

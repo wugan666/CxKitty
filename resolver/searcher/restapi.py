@@ -1,11 +1,11 @@
-from typing import Literal, Optional
+from typing import Literal
 
 import jsonpath
 import requests
 from bs4 import BeautifulSoup
-from rich import json
 
 from cxapi.schema import QuestionModel
+
 from . import SearcherBase, SearcherResp
 
 
@@ -14,7 +14,7 @@ class RestApiSearcher(SearcherBase):
 
     session: requests.Session
     q_field: str
-    o_field: list[str] | None
+    o_field: str | None
     a_query: jsonpath.JSONPath
     url: str
     method: Literal["GET", "POST"]
@@ -23,15 +23,19 @@ class RestApiSearcher(SearcherBase):
         self,
         url,
         q_field: str = "question",  # 题目文本字段
-        o_field: Optional[str] = None,  # 选项字段
+        o_field: str | None = None,  # 选项字段
         a_field: str = "$.data",  # 答案字段 使用 jsonpath 语法
-        headers: Optional[dict] = None,  # 自定义头部
-        ext_params: Optional[dict] = None,  # 扩展请求字段
+        headers: dict | None = None,  # 自定义头部
+        ext_params: dict | None = None,  # 扩展请求字段
         method: Literal["GET", "POST"] = "POST",  # 请求方式
+        timeout: float = 20.0,
     ) -> None:
         self.session = requests.Session()
         self.url = url
-        self.method = method
+        self.method = method.upper()
+        if self.method not in ("GET", "POST"):
+            raise ValueError(f"不支持的请求方式: {method}")
+        self.timeout = timeout
         if headers:
             self.session.headers.update(headers)
         self.q_field = q_field
@@ -50,18 +54,8 @@ class RestApiSearcher(SearcherBase):
         if self.o_field and question.options and isinstance(question.options, dict):
             params[self.o_field] = "#".join(question.options.values())
         try:
-            if self.method == "GET":
-                resp = self.session.get(
-                    self.url,
-                    params=params,
-                )
-            elif self.method == "POST":
-                resp = self.session.post(
-                    self.url,
-                    data=params,
-                )
-            else:
-                raise TypeError
+            request_data = {"params": params} if self.method == "GET" else {"data": params}
+            resp = self.session.request(self.method, self.url, timeout=self.timeout, **request_data)
             resp.raise_for_status()
             return self.parse(resp.json())
         except Exception as err:
@@ -73,7 +67,7 @@ class JsonApiSearcher(SearcherBase):
 
     session: requests.Session
     q_field: str
-    o_field: Optional[str]
+    o_field: str | None
     a_query: jsonpath.JSONPath
     url: str
 
@@ -81,14 +75,16 @@ class JsonApiSearcher(SearcherBase):
         self,
         url,
         q_field: str = "question",  # 题目文本字段
-        o_field: Optional[str] = None,  # 选项字段
+        o_field: str | None = None,  # 选项字段
         a_field: str = "$.data",  # 答案字段 使用 jsonpath 语法
-        headers: Optional[dict] = None,  # 自定义头部
-        ext_params: Optional[dict] = None,  # 扩展请求字段
+        headers: dict | None = None,  # 自定义头部
+        ext_params: dict | None = None,  # 扩展请求字段
+        timeout: float = 20.0,
     ) -> None:
         self.question: str | None = None
         self.session = requests.Session()
         self.url = url
+        self.timeout = timeout
         if headers:
             self.session.headers.update(headers)
         self.q_field = q_field
@@ -113,6 +109,7 @@ class JsonApiSearcher(SearcherBase):
             resp = self.session.post(
                 self.url,
                 json=payload,
+                timeout=self.timeout,
             )
             resp.raise_for_status()
             return self.parse(resp.json())

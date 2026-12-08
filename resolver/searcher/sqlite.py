@@ -30,7 +30,10 @@ class SqliteSearcher(SearcherBase):
                 f"SELECT {self.req_field},{self.rsp_field} FROM {self.table} WHERE {self.req_field}=(?)",
                 (question.value,),
             )
-            q, a = cur.fetchone()
+            row = cur.fetchone()
+            if row is None:
+                return SearcherResp(-404, "题目未匹配", self, question.value, None)
+            q, a = row
             return SearcherResp(0, "ok", self, q, a)
         except Exception as err:
             return SearcherResp(-500, err.__str__(), self, question.value, None)

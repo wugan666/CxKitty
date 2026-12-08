@@ -1,11 +1,11 @@
 import base64
+import os
+import tempfile
 from hashlib import md5
 from os import PathLike
 from pathlib import Path
 
 from bs4 import BeautifulSoup
-from Crypto.Cipher import AES
-from Crypto.Util.Padding import pad
 from yarl import URL
 
 from logger import Logger, set_log_filename
@@ -13,8 +13,8 @@ from logger import Logger, set_log_filename
 from .classes import ClassContainer
 from .exception import APIError
 from .schema import AccountInfo, AccountSex
-from .session import SessionWraper
-from .utils import inf_enc_sign, get_ts, get_ua
+from .session import SessionWrapper
+from .utils import get_ts, get_ua, inf_enc_sign
 
 # 接口-web端登录
 API_LOGIN_WEB = "https://passport2.chaoxing.com/fanyalogin"
@@ -45,7 +45,7 @@ class ChaoXingAPI:
     """学习通根接口类"""
 
     logger: Logger  # 日志记录器
-    session: SessionWraper  # HTTP 会话封装
+    session: SessionWrapper  # HTTP 会话封装
     # 二维码登录用
     qr_uuid: str
     qr_enc: str
@@ -56,7 +56,7 @@ class ChaoXingAPI:
             session: HTTP 会话封装对象
         """
         self.logger = Logger("RootAPI")
-        self.session = SessionWraper()
+        self.session = SessionWrapper()
 
     @property
     def acc(self) -> AccountInfo:
@@ -72,6 +72,9 @@ class ChaoXingAPI:
             phone: 手机号
             passwd: 登录密码
         """
+        from Crypto.Cipher import AES
+        from Crypto.Util.Padding import pad
+
         KEY = b"u2oh6Vu^HWe4_AES"
         # 开始加密参数
         cryptor = AES.new(KEY, AES.MODE_CBC, KEY)
@@ -150,22 +153,88 @@ class ChaoXingAPI:
         """
         resp = self.session.get(API_SSO_LOGIN)
         resp.raise_for_status()
-        json_content = resp.json()
-
-        if json_content.get("result") == 0:
+        try:
+            json_content = resp.json()
+        except ValueError:
+            self.logger.warning("SSO 会话校验失败：响应不是有效 JSON")
             return False
 
-        # 开始解析数据
+        if not isinstance(json_content, dict):
+            self.logger.warning("SSO 会话校验失败：JSON 根节点不是对象")
+            return False
+
+        result = json_content.get("result")
+        result_succeeded = (
+            result is True
+            or (isinstance(result, int) and not isinstance(result, bool) and result == 1)
+            or (isinstance(result, str) and result == "1")
+        )
+        if not result_succeeded:
+            self.logger.warning("SSO 会话无效或响应异常：result 不是成功值")
+            return False
+
+        account_data = json_content.get("msg")
+        if not isinstance(account_data, dict):
+            self.logger.warning("SSO 账号信息无效：msg 不是对象")
+            return False
+
+        required_fields = ("puid", "name", "sex", "phone", "schoolname")
+        missing_fields = [
+            field
+            for field in required_fields
+            if field not in account_data or account_data[field] is None
+        ]
+        if missing_fields:
+            self.logger.warning(f"SSO 账号信息不完整：缺少字段 {','.join(missing_fields)}")
+            return False
+
+        try:
+            raw_puid = account_data["puid"]
+            if isinstance(raw_puid, bool):
+                raise ValueError("puid 类型错误")
+            if not isinstance(raw_puid, (int, str)):
+                raise ValueError("puid 类型错误")
+            puid = int(raw_puid)
+            if puid <= 0:
+                raise ValueError("puid 必须为正整数")
+
+            name = account_data["name"]
+            school = account_data["schoolname"]
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("name 类型错误或为空")
+            if not isinstance(school, str):
+                raise ValueError("schoolname 类型错误")
+
+            raw_phone = account_data["phone"]
+            if isinstance(raw_phone, bool) or not isinstance(raw_phone, (str, int)):
+                raise ValueError("phone 类型错误")
+            phone = str(raw_phone).strip()
+            if len(phone) < 4 or not phone.isdigit():
+                raise ValueError("phone 格式错误")
+
+            raw_sex = account_data["sex"]
+            if isinstance(raw_sex, bool):
+                raise ValueError("sex 类型错误")
+            if not isinstance(raw_sex, (int, str)):
+                raise ValueError("sex 类型错误")
+            sex = AccountSex(int(raw_sex))
+
+            raw_stu_id = account_data.get("uname")
+            stu_id = str(raw_stu_id) if raw_stu_id is not None else None
+        except (TypeError, ValueError):
+            self.logger.warning("SSO 账号信息无效：字段类型或取值异常")
+            return False
+
         self.acc = AccountInfo(
-            puid=json_content["msg"]["puid"],
-            name=json_content["msg"]["name"],
-            sex=AccountSex(json_content["msg"]["sex"]),
-            phone=json_content["msg"]["phone"],
-            school=json_content["msg"]["schoolname"],
-            stu_id=json_content["msg"].get("uname"),  # 容许不存在学号的情况
+            puid=puid,
+            name=name,
+            sex=sex,
+            phone=phone,
+            school=school,
+            stu_id=stu_id,
         )
         set_log_filename(self.acc.phone)
-        self.logger.info(f"账号登录成功 {self.acc}")
+        self.logger.info(f"账号登录成功 puid={puid} phone_tail={phone[-4:]}")
         return True
 
     def fetch_classes(self) -> ClassContainer:
@@ -178,8 +247,9 @@ class ChaoXingAPI:
         json_content = resp.json()
 
         if json_content.get("result") != 1:
-            self.logger.error(f"课程列表拉取失败")
-            raise APIError
+            message = json_content.get("msg") or "课程列表拉取失败"
+            self.logger.error(message)
+            raise APIError(message)
 
         self.logger.info(f"课程列表拉取成功 共 {len(json_content['channelList'])} 个")
         return ClassContainer(
@@ -227,7 +297,23 @@ class ChaoXingAPI:
         if not path.is_dir():
             path.mkdir(parents=True)
         file_path = path / f"{self.acc.puid}.jpg"
-        open(file_path, "wb").write(resp.content)
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=path,
+                prefix=f".{self.acc.puid}.",
+                suffix=".jpg.tmp",
+                delete=False,
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+                temp_file.write(resp.content)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+            os.replace(temp_path, file_path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
         self.logger.info(f'人脸保存成功 "{file_path}"')
 
 

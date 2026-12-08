@@ -8,7 +8,7 @@ class HandleCaptchaError(Exception):
 
 class FaceDetectionError(Exception):
     def __str__(self):
-        return "人脸识别错误"
+        return super().__str__() or "人脸识别错误"
 
 
 class ChapterNotOpened(APIError):

@@ -1,25 +1,24 @@
 import re
+import socket
 import time
 from enum import Enum, auto
 from os import PathLike
 from typing import Callable
 
-import cv2
-import numpy as np
 import requests
 import requests.utils
 from bs4 import BeautifulSoup
-from ddddocr import DdddOcr
 from requests.models import Response
 from requests.sessions import Session
 from yarl import URL
 
+import config
 from logger import Logger
 
 from .exception import HandleCaptchaError
+from .face_detection import FaceDetectionDto
 from .schema import AccountInfo
 from .utils import get_ua
-from .face_detection import FaceDetectionDto
 
 # 接口-获取验证码图片
 API_CAPTCHA_IMG = "https://mooc1-api.chaoxing.com/processVerifyPng.ac"
@@ -27,7 +26,24 @@ API_CAPTCHA_IMG = "https://mooc1-api.chaoxing.com/processVerifyPng.ac"
 # 接口-提交验证码并重定向至原请求
 API_CAPTCHA_SUBMIT = "https://mooc1-api.chaoxing.com/html/processVerify.ac"
 
-ocr = DdddOcr(show_ad=False)
+# 自动代理探测结果短暂复用，避免每个 HTTP 请求都建立一次 TCP 连接。
+AUTO_PROXY_PROBE_TTL = 3.0
+DEFAULT_REQUEST_TIMEOUT = (10.0, 60.0)
+MAX_RETRY_DELAY = 30.0
+SPECIAL_PAGE_MAX_RETRY = 5
+SAFE_RETRY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+_ocr = None
+
+
+def _get_ocr():
+    """首次识别验证码时再加载 OCR 模型。"""
+    global _ocr
+    if _ocr is None:
+        from ddddocr import DdddOcr
+
+        _ocr = DdddOcr(show_ad=False)
+    return _ocr
 
 
 class SpecialPageType(Enum):
@@ -45,6 +61,9 @@ def identify_captcha(captcha_img: bytes) -> str:
     Returns:
         str: 识别的验证码文本
     """
+    import cv2
+    import numpy as np
+
     img = np.frombuffer(captcha_img, np.uint8)
     img = cv2.imdecode(img, cv2.IMREAD_GRAYSCALE)
 
@@ -55,12 +74,12 @@ def identify_captcha(captcha_img: bytes) -> str:
     img = cv2.bitwise_not(img)
 
     # 膨胀
-    kernal = np.ones([3, 2], np.uint8)
-    img = cv2.dilate(img, kernal, iterations=1)
+    kernel = np.ones([3, 2], np.uint8)
+    img = cv2.dilate(img, kernel, iterations=1)
 
     # 交给 OCR 识别
     _, img_data = cv2.imencode(".png", img)
-    code = ocr.classification(img_data.tostring())
+    code = _get_ocr().classification(img_data.tobytes())
     return code
 
 
@@ -76,8 +95,13 @@ def get_special_type(resp: Response) -> SpecialPageType:
         return SpecialPageType.NORMAL
     if resp_url.path.endswith("/antispiderShowVerify.ac"):
         return SpecialPageType.CAPTCHA
-    elif resp.headers.get("Content-Type", "").startswith("text/html"):
-        html = BeautifulSoup(resp.text, "lxml")
+    if resp.headers.get("Content-Type", "").startswith("text/html"):
+        # 绝大多数业务页面都是普通 HTML。先用人脸页独有文本快速过滤，
+        # 避免网络层解析一次、业务层随后再解析一次相同 HTML。
+        response_text = resp.text
+        if "/knowledge/startface" not in response_text or "_CP_" not in response_text:
+            return SpecialPageType.NORMAL
+        html = BeautifulSoup(response_text, "lxml")
         if e := html.select_one("body.grayBg script"):
             if re.search(
                 r"var url = \S+ \+ _CP_ \+ \"/knowledge/startface",
@@ -87,7 +111,7 @@ def get_special_type(resp: Response) -> SpecialPageType:
     return SpecialPageType.NORMAL
 
 
-class SessionWraper(Session):
+class SessionWrapper(Session):
     """requests.Session 的封装
     用于处理风控、序列化 ck 和自动重试
     """
@@ -101,7 +125,6 @@ class SessionWraper(Session):
     __cb_resolve_face_before: Callable[[str, PathLike], None]  # 人脸识别后回调
     __captcha_max_retry: int  # 验证码最大重试
     __request_max_retry: int  # 连接最大重试
-    __request_retry_cnt: int  # 连接重试计数
     __retry_delay: float  # 连接重试间隔
 
     def __init__(
@@ -117,12 +140,19 @@ class SessionWraper(Session):
             request_max_retry: 连接重试计数
             retry_delay: 连接重试间隔
         """
+        if request_max_retry < 1:
+            raise ValueError("request_max_retry 必须大于 0")
+        if retry_delay < 0:
+            raise ValueError("retry_delay 不能小于 0")
         self.logger = Logger("Session")
         super().__init__(**kwargs)
-        # 忽略系统/环境代理设置, 避免 Windows 下 Clash 类客户端将系统代理设为
-        # 无 scheme 的 "127.0.0.1:7890" 时, requests 误用 https:// 连接代理导致
-        # SSLEOFError/ProxyError; TUN(虚拟网卡)模式下直连即可被自动路由
+        # 显式使用配置中的代理，避免 Windows 将混合端口识别为 HTTPS 代理。
         self.trust_env = False
+        self.__auto_proxy = config.PROXY == "auto"
+        self.__auto_proxy_checked_at: float | None = None
+        if config.PROXY and not self.__auto_proxy:
+            # HTTPS 目标通过 HTTP CONNECT 建立隧道，代理地址仍使用 http://。
+            self.proxies.update({"http": config.PROXY, "https": config.PROXY})
         # 默认使用 APP 的 UA, 因为一些接口为 APP 独占
         self.headers.update(
             {
@@ -132,7 +162,6 @@ class SessionWraper(Session):
         )
         self.__captcha_max_retry = captcha_max_retry
         self.__request_max_retry = request_max_retry
-        self.__request_retry_cnt = 0
         self.__retry_delay = retry_delay
         self.face_detection = FaceDetectionDto(self)
 
@@ -193,44 +222,79 @@ class SessionWraper(Session):
         """
         self.__cb_resolve_face_before = cb
 
-    def request(self, *args, **kwargs) -> Response:
-        """ "requests.Session.request 的 hook 函数
-        Args:
-            *args, **kwargs: request 的原始参数
-        Returns:
-            Response: 响应数据
-        """
+    def __refresh_auto_proxy(self) -> None:
+        """按 TTL 探测本地代理，并在代理启停后更新当前会话。"""
+        if not self.__auto_proxy:
+            return
+        now = time.monotonic()
+        if (
+            self.__auto_proxy_checked_at is not None
+            and now - self.__auto_proxy_checked_at < AUTO_PROXY_PROBE_TTL
+        ):
+            return
+
         try:
-            resp = super().request(*args, **kwargs)
-        except requests.ConnectionError as e:
-            self.__request_retry_cnt += 1
-            self.logger.warning(f"连接错误 {e.__str__()}")
-            time.sleep(self.__retry_delay)
-            if self.__request_retry_cnt < self.__request_max_retry:
-                return self.request(*args, **kwargs)
-            else:
-                raise
-        self.__request_retry_cnt = 0
-        match get_special_type(resp):
-            case SpecialPageType.CAPTCHA:
-                # 验证码
-                self.__handle_anti_spider()
-                # 递归重发请求
-                resp = self.request(*args, **kwargs)
+            with socket.create_connection(("127.0.0.1", 7890), timeout=0.2):
+                proxy = "http://127.0.0.1:7890"
+        except OSError:
+            proxy = None
+        self.__auto_proxy_checked_at = now
+        proxies = {"http": proxy, "https": proxy} if proxy else {}
+        if self.proxies != proxies:
+            self.proxies = proxies
+            self.logger.info("本地 7890 代理端口已开启，自动使用代理" if proxy else "本地 7890 代理端口未开启，自动直连")
+
+    @staticmethod
+    def __can_retry(method: str, error: requests.RequestException) -> bool:
+        """只重试幂等请求，或尚未建立连接的请求。"""
+        if error.response is not None:
+            return False
+        return method in SAFE_RETRY_METHODS or isinstance(error, requests.ConnectTimeout)
+
+    def __send_with_retry(self, *args, **kwargs) -> Response:
+        method = str(kwargs.get("method", args[0] if args else "GET")).upper()
+        for attempt in range(1, self.__request_max_retry + 1):
+            self.__refresh_auto_proxy()
+            try:
+                return super().request(*args, **kwargs)
+            except (requests.ConnectionError, requests.Timeout) as error:
+                if attempt >= self.__request_max_retry or not self.__can_retry(method, error):
+                    raise
+                if self.__auto_proxy:
+                    if self.proxies:
+                        # 端口可连接不代表代理链路可用；失败后先直连一次，
+                        # TTL 到期后再恢复自动探测。
+                        self.proxies = {}
+                        self.__auto_proxy_checked_at = time.monotonic()
+                        self.logger.warning("本地代理请求失败，下一次尝试改为直连")
+                    else:
+                        self.__auto_proxy_checked_at = None
+                delay = min(self.__retry_delay * (2 ** (attempt - 1)), MAX_RETRY_DELAY)
+                self.logger.warning(
+                    f"请求失败，{delay:g}s 后重试 ({attempt}/{self.__request_max_retry}) "
+                    f"{error.__class__.__name__}: {error}"
+                )
+                if delay > 0:
+                    time.sleep(delay)
+        raise RuntimeError("请求重试循环异常退出")
+
+    def request(self, *args, **kwargs) -> Response:
+        """为 requests 会话增加默认超时、有限重试和风控页面处理。"""
+        kwargs.setdefault("timeout", DEFAULT_REQUEST_TIMEOUT)
+
+        for special_attempt in range(SPECIAL_PAGE_MAX_RETRY + 1):
+            resp = self.__send_with_retry(*args, **kwargs)
+            special_type = get_special_type(resp)
+            if special_type is SpecialPageType.NORMAL:
                 return resp
-
-            case SpecialPageType.FACE:
-                # 人脸识别
-
+            if special_attempt >= SPECIAL_PAGE_MAX_RETRY:
+                raise HandleCaptchaError("风控页面重复出现，已达到处理次数上限")
+            if special_type is SpecialPageType.CAPTCHA:
+                self.__handle_anti_spider()
+            elif special_type is SpecialPageType.FACE:
                 self.__handle_face_detection(resp)
 
-                # 递归重发请求
-                resp = self.request(*args, **kwargs)
-                return resp
-
-            case SpecialPageType.NORMAL:
-                # 正常响应
-                return resp
+        raise RuntimeError("风控页面处理循环异常退出")
 
     def __handle_anti_spider(self) -> None:
         """处理风控验证码"""
@@ -341,4 +405,4 @@ class SessionWraper(Session):
         self.cookies.clear()
 
 
-__all__ = ["SessionWraper"]
+__all__ = ["SessionWrapper"]

@@ -38,17 +38,17 @@ class PointDocumentDto(TaskPointBase):
             else:
                 self.logger.warning("定位任务资源失败")
                 return False
-            if point.get("job") == True:  # 这里需要忽略非任务点文档
+            if point.get("job") is True:  # 这里需要忽略非任务点文档
                 self.title = point["property"]["name"]
                 self.jobid = point["jobid"]
                 self.jtoken = point["jtoken"]
                 self.logger.info("解析Attachment成功")
                 return True
-            self.logger.info(f"不存在任务已忽略")
+            self.logger.info("不存在任务已忽略")
             return False  # 非任务点文档不需要完成
-        except Exception:
-            self.logger.error(f"解析Attachment失败")
-            raise RuntimeError("解析文档Attachment出错")
+        except (KeyError, TypeError) as error:
+            self.logger.error("解析Attachment失败")
+            raise RuntimeError("解析文档Attachment出错") from error
 
     def report(self) -> dict:
         """上报文档阅读记录
@@ -69,10 +69,14 @@ class PointDocumentDto(TaskPointBase):
         resp.raise_for_status()
         json_content = resp.json()
         self.logger.debug(f"上报 resp: {json_content}")
+        if not isinstance(json_content, dict):
+            raise APIError("文档上报响应格式错误")
         if error := json_content.get("error"):
-            self.logger.error(f"文档上报失败")
+            self.logger.error("文档上报失败")
             raise APIError(error)
-        self.logger.info(f"文档上报成功")
+        if json_content.get("status") is False:
+            raise APIError(json_content.get("msg") or "文档上报失败")
+        self.logger.info("文档上报成功")
         return json_content
 
 

@@ -1,9 +1,6 @@
 from os import PathLike
 from pathlib import Path
 
-import cv2
-import numpy as np
-
 from logger import Logger
 from utils import get_face_path_by_puid
 
@@ -30,10 +27,10 @@ class FaceDetectionDto:
     """人脸识别Dto"""
 
     logger: Logger  # 日志记录器
-    session: "SessionWraper"
+    session: "SessionWrapper"
     upload_token: str
 
-    def __init__(self, session: "SessionWraper"):
+    def __init__(self, session: "SessionWrapper"):
         self.logger = Logger("FaceDetectionDto")
         self.session = session
         self.upload_token = None
@@ -44,9 +41,10 @@ class FaceDetectionDto:
             str: 云盘 token
         """
         resp = self.session.get(API_GET_PAN_TOKEN)
+        resp.raise_for_status()
         json_content = resp.json()
         if json_content.get("result") is not True:
-            raise APIError
+            raise APIError(json_content.get("msg") or "云盘 token 获取失败")
         self.upload_token = json_content["_token"]
         self.logger.debug(f"云盘token获取成功 {self.upload_token}")
 
@@ -59,8 +57,13 @@ class FaceDetectionDto:
         Returns:
             str: 上传后的对象 objectId
         """
+        import cv2
+        import numpy as np
+
         # 随机 LSB 像素干扰，破坏 hash 风控
         face_img = cv2.imread(str(face_img))
+        if face_img is None:
+            raise FaceDetectionError("人脸图片无法读取")
         img_h, img_w, _ = face_img.shape
         rng = np.random.default_rng()
         for _ in range(rng.integers(0, 5)):
@@ -82,11 +85,12 @@ class FaceDetectionDto:
                 "file": (f"{get_ts()}.jpg", face_img_data, "image/jpeg"),
             },
         )
+        resp.raise_for_status()
         json_content = resp.json()
         self.logger.debug(f"人脸上传 resp:{json_content}")
         if json_content.get("result") is not True:
             self.logger.error("人脸上传失败")
-            raise APIError
+            raise APIError(json_content.get("msg") or "人脸上传失败")
         object_id = json_content["objectId"]
         url = json_content["data"]["previewUrl"]
         self.logger.info(f"人脸上传成功 I.{object_id}/U.{url}")
@@ -137,7 +141,7 @@ class FaceDetectionDto:
         if json_content.get("status") is not True:
             message = json_content.get("msg")
             self.logger.error(f"人脸识别提交失败 {message}")
-            raise APIError
+            raise APIError(message or "人脸识别提交失败")
         self.logger.info("人脸识别提交成功")
 
     def submit_face_new(
@@ -170,7 +174,7 @@ class FaceDetectionDto:
         if json_content.get("status") is not True:
             message = json_content.get("msg")
             self.logger.error(f"人脸识别 new 提交失败 {message}")
-            raise APIError
+            raise APIError(message or "人脸识别提交失败")
         self.logger.info("人脸识别 new 提交成功")
 
     def submit_face_exam(
@@ -199,7 +203,7 @@ class FaceDetectionDto:
         if json_content.get("status") is not True:
             message = json_content.get("msg")
             self.logger.error(f"人脸识别 new 提交失败 {message}")
-            raise APIError
+            raise APIError(message or "考试人脸识别提交失败")
         result = json_content["data"]
         score = result["origin"]["data"]["score"]
         hit_status = result["origin"]["data"]["hitStatus"]

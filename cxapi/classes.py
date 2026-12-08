@@ -9,8 +9,15 @@ from logger import Logger
 from .chapters import ChapterContainer
 from .exam import ExamDto
 from .exception import APIError
-from .schema import AccountInfo, ChapterModel, ClassExamModule, ClassModule, ClassStatus, ExamStatus
-from .session import SessionWraper
+from .schema import (
+    AccountInfo,
+    ChapterModel,
+    ClassExamModule,
+    ClassModule,
+    ClassStatus,
+    ExamStatus,
+)
+from .session import SessionWrapper
 
 # 接口-课程章节列表
 API_CHAPTER_LST = "https://mooc1-api.chaoxing.com/gas/clazz"
@@ -22,13 +29,13 @@ PAGE_EXAM_LIST = "https://mooc1-api.chaoxing.com/exam/phone/task-list"
 class ClassContainer:
     "课程接口"
     logger: Logger  # 日志记录器
-    session: SessionWraper  # HTTP 会话封装
+    session: SessionWrapper  # HTTP 会话封装
     acc: AccountInfo  # 用户账号信息
     classes: list[ClassModule]  # 课程信息
 
     def __init__(
         self,
-        session: SessionWraper,
+        session: SessionWrapper,
         acc: AccountInfo,
         classes_lst: list[dict],
     ) -> None:
@@ -87,11 +94,15 @@ class ClassContainer:
         resp.raise_for_status()
         content_json = resp.json()
 
-        if len(content_json["data"]) == 0:
+        data = content_json.get("data") if isinstance(content_json, dict) else None
+        if not data:
             self.logger.error("拉取失败")
-            raise APIError
+            raise APIError("课程章节列表为空")
 
-        chapter_lst = content_json["data"][0]["course"]["data"][0]["knowledge"]["data"]
+        try:
+            chapter_lst = data[0]["course"]["data"][0]["knowledge"]["data"]
+        except (KeyError, IndexError, TypeError) as error:
+            raise APIError("课程章节响应格式错误") from error
         self.logger.debug(f"章节 Resp: {chapter_lst}")
 
         chapters = [
@@ -198,7 +209,13 @@ class ClassSelector:
                         index_range = range(start, end + 1)
                     else:
                         index_range = range(end, start + 1)
-                    self.__mached_indexes.update({index: params.copy() for index in index_range})
+                    self.__mached_indexes.update(
+                        {
+                            index: params.copy()
+                            for index in index_range
+                            if 0 <= index < len(self.__classes)
+                        }
+                    )
                 # 课程 id
                 elif class_id := res.group("id"):
                     if (index := self.__id2index(int(class_id))) is not None:
@@ -226,11 +243,16 @@ class ClassSelector:
 
             # 按照 id 搜索考试数据模型
             if exam_index is None and (exam_id := curr_params.get("exam_id")):
-                for exam_index, exam in enumerate(exams_lst):
-                    if exam.exam_id == exam_id:
-                        break
+                exam_index = next(
+                    (index for index, exam in enumerate(exams_lst) if exam.exam_id == exam_id),
+                    None,
+                )
+                if exam_index is None:
+                    raise ValueError(f"未找到考试 id={exam_id}")
 
             if exam_index is not None:
+                if not 0 <= exam_index < len(exams_lst):
+                    raise IndexError(f"考试序号 {exam_index} 超出范围")
                 # 实例考试对象
                 return ExamDto(
                     session=self.__classes.session,

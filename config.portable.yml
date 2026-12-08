@@ -1,0 +1,39 @@
+multi_session: true
+mask_acc: true
+tui_max_height: 25
+fetch_uploaded_face: true
+proxy: auto
+
+concurrency:
+  max_jobs: 8
+  max_per_account: 3
+
+session_path: "session/"
+log_path: "logs/"
+export_path: "export/"
+face_image_path: "faces/"
+
+video:
+  enable: true
+  wait: 10
+  speed: 2.0
+  report_rate: 58
+
+work:
+  enable: false
+  export: false
+  wait: 10
+  fallback_fuzzer: false
+  fallback_save: true
+
+document:
+  enable: true
+  wait: 10
+
+exam:
+  fallback_fuzzer: false
+  persubmit_delay: 15
+  confirm_submit: true
+
+# 题库 Token、API Key 和私有地址必须由接收者在 WebUI 中自行配置。
+searchers: []

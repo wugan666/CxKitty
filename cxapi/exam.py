@@ -44,7 +44,7 @@ from .schema import (
     QuestionsExportType,
     QuestionType,
 )
-from .session import SessionWraper
+from .session import SessionWrapper
 from .utils import get_exam_signature, get_imei, remove_escape_chars
 
 # SSR页面-考试入口封面
@@ -224,7 +224,7 @@ class AnswerSheetComp:
 class ExamDto(QAQDtoBase):
     """课程考试客户端接口 (手机客户端协议)"""
 
-    session: SessionWraper
+    session: SessionWrapper
     acc: AccountInfo
     logger: Logger
 
@@ -240,8 +240,8 @@ class ExamDto(QAQDtoBase):
     need_code: bool  # 是否要求考试码
     need_face: bool  # 是否要求人脸识别
     need_captcha: bool  # 是否要求人机验证码
-    captcha_id: str # 人机验证码id
-    captcha_validate: str   # 人机验证码结果
+    captcha_id: str  # 人机验证码id
+    captcha_validate: str  # 人机验证码结果
     enc: str  # 动态行为校验
     remain_time: int
     enc_remain_time: int
@@ -253,7 +253,7 @@ class ExamDto(QAQDtoBase):
 
     def __init__(
         self,
-        session: SessionWraper,
+        session: SessionWrapper,
         acc: AccountInfo,
         exam_id: int,
         course_id: int,
@@ -376,7 +376,7 @@ class ExamDto(QAQDtoBase):
                 self.logger.error(f"考试已完成 (I.{self.exam_id})")
                 raise ExamCompleted
             else:
-                raise APIError
+                raise APIError(f"考试页面发生未知重定向: {resp.headers['Location']}")
 
         html = BeautifulSoup(resp.text, "lxml")
 
@@ -529,7 +529,7 @@ class ExamDto(QAQDtoBase):
             self.enc = query_params["enc"]
             return self.fetch(0)  # 若成功返回第一道题
         else:
-            raise APIError
+            raise APIError(f"开始考试失败: HTTP {resp.status_code}")
 
     def get_answer_sheet(self):
         """获取当前答题卡状态
@@ -689,9 +689,7 @@ class ExamDto(QAQDtoBase):
         # 解析题目列表
         question_nodes = html.body.select("div.questionWrap.singleQuesId.ans-cc-exam")
         questions = [parse_question(question_node) for question_node in question_nodes]
-        self.logger.info(
-            f"整卷预览拉取成功 (共 {len(questions)} 题) [{self.title}(I.{self.exam_id})]"
-        )
+        self.logger.info(f"整卷预览拉取成功 (共 {len(questions)} 题) [{self.title}(I.{self.exam_id})]")
         self.logger.debug(f"题目 list: {[question.to_dict() for question in questions]}")
         self.refresh_tui()
         return questions
@@ -785,7 +783,7 @@ class ExamDto(QAQDtoBase):
                 )
             if json_content.get("msg") == "考试时间已用完,不允许提交答案!":
                 raise ExamTimeout
-            elif json_content.get("msg").endswith("分钟内不允许提交考试"):
+            elif (json_content.get("msg") or "").endswith("分钟内不允许提交考试"):
                 raise ExamSubmitTooEarly
             else:
                 raise ExamSubmitError(json_content.get("msg"))
@@ -799,9 +797,7 @@ class ExamDto(QAQDtoBase):
             self.refresh_tui()
 
         if final is True:
-            self.logger.info(
-                f"交卷成功 ({json_content.get('msg')}) [{self.title}(I.{self.exam_id})]"
-            )
+            self.logger.info(f"交卷成功 ({json_content.get('msg')}) [{self.title}(I.{self.exam_id})]")
         else:
             self.logger.info(
                 f"提交成功 {index} ({json_content.get('msg')}) [{self.title}(I.{self.exam_id})]"

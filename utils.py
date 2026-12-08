@@ -1,29 +1,34 @@
+from __future__ import annotations
+
 import json
+import os
 import random
 import re
+import tempfile
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING
 
 import config
-from cxapi.schema import AccountInfo
 
-__version__ = (
-    Path("pyproject.toml")
-    .read_text(encoding="utf8")
-    .split("version = ")[1]
-    .split("\n")[0]
-    .strip('"')
-)
+if TYPE_CHECKING:
+    from cxapi.schema import AccountInfo
 
-@dataclass
+# 便携版启动时不依赖工作目录中的 pyproject.toml。
+__version__ = "0.4.5"
+
+
+@dataclass(slots=True)
 class SessionModule:
     """会话数据模型"""
+
     phone: str
     puid: int
-    passwd: Optional[str]
+    passwd: str | None
     name: str
     ck: str
+
 
 def dict2ck(dict_ck: dict[str, str]) -> str:
     """序列化dict形式的ck
@@ -32,6 +37,7 @@ def dict2ck(dict_ck: dict[str, str]) -> str:
     Returns:
     """
     return "".join(f"{k}={v};" for k, v in dict_ck.items())
+
 
 def ck2dict(ck: str) -> dict[str, str]:
     """解析ck到dict
@@ -44,29 +50,50 @@ def ck2dict(ck: str) -> dict[str, str]:
     for field in ck.strip().split(";"):
         if not field:
             continue
-        k, v = field.split("=")
-        result[k] = v
+        key, value = field.split("=", 1)
+        result[key.strip()] = value
     return result
 
-def save_session(ck: dict, acc: AccountInfo, passwd: Optional[str] = None) -> None:
+
+def save_session(ck: dict, acc: AccountInfo, passwd: str | None = None) -> None:
     """存档会话数据为json
     Args:
         ck: cookie
         acc: 用户信息
         passwd: 密码
     """
-    if not config.SESSIONS_PATH.is_dir():
-        config.SESSIONS_PATH.mkdir(parents=True)
+    config.SESSIONS_PATH.mkdir(parents=True, exist_ok=True)
     file_path = config.SESSIONS_PATH / f"{acc.phone}.json"
-    with open(file_path, "w", encoding="utf8") as fp:
-        sessdata = {
-            "phone": acc.phone,
-            "puid": acc.puid,
-            "passwd": passwd,
-            "name": acc.name,
-            "ck": dict2ck(ck),
-        }
-        json.dump(sessdata, fp, ensure_ascii=False)
+    sessdata = {
+        "phone": acc.phone,
+        "puid": acc.puid,
+        "passwd": passwd,
+        "name": acc.name,
+        "ck": dict2ck(ck),
+    }
+    temp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf8",
+            dir=file_path.parent,
+            prefix=f".{file_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temp_file:
+            temp_path = Path(temp_file.name)
+            json.dump(sessdata, temp_file, ensure_ascii=False)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+        os.replace(temp_path, file_path)
+        temp_path = None
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
 
 def sessions_load() -> list[SessionModule]:
     """从路径批量读档会话
@@ -76,21 +103,23 @@ def sessions_load() -> list[SessionModule]:
     sessions = []
     if not config.SESSIONS_PATH.is_dir():
         return []
-    for file in config.SESSIONS_PATH.iterdir():
-        if file.suffix != ".json":
-            continue
-        with open(file, "r", encoding="utf8") as fp:
-            sessdata = json.load(fp)
-        sessions.append(
-            SessionModule(
-                phone=sessdata["phone"],
-                puid=sessdata["puid"],
-                passwd=sessdata.get("passwd"),
-                name=sessdata["name"],
-                ck=sessdata["ck"],
+    for file in sorted(config.SESSIONS_PATH.glob("*.json")):
+        try:
+            sessdata = json.loads(file.read_text(encoding="utf8"))
+            sessions.append(
+                SessionModule(
+                    phone=sessdata["phone"],
+                    puid=sessdata["puid"],
+                    passwd=sessdata.get("passwd"),
+                    name=sessdata["name"],
+                    ck=sessdata["ck"],
+                )
             )
-        )
+        except (OSError, json.JSONDecodeError, KeyError, TypeError) as error:
+            warnings.warn(f"忽略损坏的会话存档 {file.name}: {error}", RuntimeWarning)
+            continue
     return sessions
+
 
 def mask_name(name: str) -> str:
     """打码姓名
@@ -101,6 +130,7 @@ def mask_name(name: str) -> str:
     """
     return name[0] + ("*" * (len(name) - 2) + name[-1] if len(name) > 2 else "*")
 
+
 def mask_phone(phone: str) -> str:
     """打码手机号
     Args:
@@ -110,6 +140,7 @@ def mask_phone(phone: str) -> str:
     """
     return phone[:3] + "****" + phone[-4:]
 
+
 def get_face_path_by_puid(puid: int) -> Path | None:
     """获取并随机选择该 puid 所属的人脸图片路径
     Args:
@@ -118,12 +149,13 @@ def get_face_path_by_puid(puid: int) -> Path | None:
         Path: 选定的人脸图片路径, 不存在时为 None
     """
     matched_image = []
-    for f in config.FACE_PATH.glob(f'{puid}*.jpg'):
-        if re.match(r'\d+(_\d+)?', f.stem):
+    for f in config.FACE_PATH.glob(f"{puid}*.jpg"):
+        if re.match(r"\d+(_\d+)?", f.stem):
             matched_image.append(f)
     if matched_image:
         return random.choice(matched_image)
     return None
+
 
 __all__ = [
     "save_session",

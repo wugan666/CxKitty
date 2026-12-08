@@ -11,9 +11,9 @@ from logger import Logger
 
 from .exception import APIError
 from .schema import AccountInfo, ChapterModel
-from .session import SessionWraper
+from .session import SessionWrapper
 from .task_point import PointDocumentDto, PointVideoDto, PointWorkDto
-from .utils import inf_enc_sign, get_ts
+from .utils import get_ts, inf_enc_sign
 
 TaskPointType = PointWorkDto | PointVideoDto | PointDocumentDto
 
@@ -33,7 +33,7 @@ class ChapterContainer:
     """
 
     logger: Logger
-    session: SessionWraper
+    session: SessionWrapper
     acc: AccountInfo
     chapters: list[ChapterModel]
     # 课程参数
@@ -46,7 +46,7 @@ class ChapterContainer:
 
     def __init__(
         self,
-        session: SessionWraper,
+        session: SessionWrapper,
         acc: AccountInfo,
         courseid: int,
         name: str,
@@ -80,7 +80,7 @@ class ChapterContainer:
             self.chapters[index].point_total == self.chapters[index].point_finished
         )
 
-    def set_tui_index(self, index: int):
+    def set_tui_index(self, index: int) -> None:
         """设置 TUI 指针位置
         Args:
             index: 任务点索引
@@ -148,20 +148,23 @@ class ChapterContainer:
         )
         resp.raise_for_status()
         json_content = resp.json()
+        if not isinstance(json_content, dict):
+            raise APIError("章节任务状态响应格式错误")
         for c in self.chapters:
-            point_data = json_content[str(c.chapter_id)]
-            if point_data["unfinishcount"] != 0 and point_data["totalcount"] == 0:
-                c.point_total = point_data["unfinishcount"]
+            point_data = json_content.get(str(c.chapter_id))
+            if not isinstance(point_data, dict):
+                raise APIError(f"章节任务状态缺失: {c.chapter_id}")
+            unfinished = int(point_data.get("unfinishcount", 0))
+            total = int(point_data.get("totalcount", 0))
+            if unfinished and total == 0:
+                c.point_total = unfinished
             else:
-                c.point_total = point_data["totalcount"]
-            c.point_finished = point_data["finishcount"]
+                c.point_total = total
+            c.point_finished = int(point_data.get("finishcount", 0))
         self.logger.info("任务点状态已更新")
 
     def __getitem__(self, key: int) -> list[TaskPointType]:
         return self.fetch_points_by_index(key)
-
-    def __len__(self) -> int:
-        return len(self.chapters)
 
     def fetch_points_by_index(self, index: int) -> list[TaskPointType]:
         """以课程序号拉取对应“章节”的任务节点卡片资源
@@ -183,13 +186,19 @@ class ChapterContainer:
         )
         resp.raise_for_status()
         json_content = resp.json()
-        if len(json_content["data"]) == 0:
+        data = json_content.get("data") if isinstance(json_content, dict) else None
+        if not data:
             self.logger.error(
                 f"获取章节任务节点卡片失败 "
                 f"[{self.chapters[index].label}:{self.chapters[index].name}(Id.{self.chapters[index].chapter_id})]"
             )
-            raise APIError
-        cards = json_content["data"][0]["card"]["data"]
+            raise APIError("章节任务卡片响应为空")
+        try:
+            cards = data[0]["card"]["data"]
+        except (KeyError, IndexError, TypeError) as error:
+            raise APIError("章节任务卡片响应格式错误") from error
+        if not isinstance(cards, list):
+            raise APIError("章节任务卡片列表格式错误")
         self.logger.info(
             f"获取章节任务节点卡片成功 共 {len(cards)} 个 "
             f"[{self.chapters[index].label}:{self.chapters[index].name}(Id.{self.chapters[index].chapter_id})]"

@@ -8,7 +8,12 @@ from logger import Logger
 
 from ..base import QAQDtoBase, TaskPointBase
 from ..exception import PointWorkError, WorkAccessDenied
-from ..schema import QuestionModel, QuestionsExportSchema, QuestionsExportType, QuestionType
+from ..schema import (
+    QuestionModel,
+    QuestionsExportSchema,
+    QuestionsExportType,
+    QuestionType,
+)
 from ..utils import remove_escape_chars
 
 # 接口-单元作业答题提交
@@ -129,8 +134,7 @@ class PointWorkDto(TaskPointBase, QAQDtoBase):
     questions: list[QuestionModel]
 
     def __init__(self, work_id: str, school_id: str, job_id: str, **kwargs) -> None:
-        super(PointWorkDto, self).__init__(**kwargs)
-        super(TaskPointBase, self).__init__()
+        super().__init__(**kwargs)
         self.logger = Logger("PointWork")
 
         self.work_id = work_id
@@ -158,9 +162,9 @@ class PointWorkDto(TaskPointBase, QAQDtoBase):
             job = point.get("job")
             needtodo = job is True
             self.logger.info("解析Attachment成功")
-        except Exception:
+        except (KeyError, TypeError) as error:
             self.logger.error("解析Attachment失败")
-            raise RuntimeError("解析试题Attachment出错")
+            raise RuntimeError("解析试题Attachment出错") from error
         return needtodo
 
     def __str__(self) -> str:
@@ -238,7 +242,7 @@ class PointWorkDto(TaskPointBase, QAQDtoBase):
         submit_form = html.body.select_one("form#form1")
         if submit_form is None:
             raise PointWorkError("作业未创建完成")
-        
+
         self.title = html.body.select_one("h3.py-Title,h3.chapter-title").text.strip()
         self.work_answer_id = int(submit_form.select_one("input#workAnswerId")["value"])
         self.total_question_num = submit_form.select_one("input#totalQuestionNum")["value"]
@@ -290,7 +294,7 @@ class PointWorkDto(TaskPointBase, QAQDtoBase):
                 "token": self.enc_work,
                 "workAnswerId": self.work_answer_id,
                 "workid": self.work_relation_id,
-                "cpi:": self.cpi,
+                "cpi": self.cpi,
                 "jobid": self.job_id,
                 "knowledgeid": self.knowledge_id,
                 "ua": "app",
